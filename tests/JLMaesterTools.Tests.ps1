@@ -38,7 +38,7 @@ function Test-JlIntuneSetting {
         ValueDisplayName    = 'Block'
         CategoryPath        = 'Above Lock'
         Description         = 'Cortana should not answer voice requests while the device is locked.'
-        # Product and Feature come from the framework file.
+        # Product comes from the framework file, Feature from the source (Device configuration).
         Area                = 'Above Lock'
     }
 
@@ -49,7 +49,7 @@ function Test-JLAbovelockAllowcortanaabovelock {
         Id           = 'MP.JL.CISW11INT.L1.001',
         Title        = 'Allow Cortana Above Lock is set to Block',
         Product      = 'Intune',
-        Feature      = 'CIS Microsoft Intune for Windows 11 Benchmark (L1)',
+        Feature      = 'Device configuration',
         Area         = 'Above Lock',
         ResourceType = 'Policy',
         Severity     = 'High',
@@ -280,7 +280,7 @@ Describe 'New-JLMaesterTest' {
     It 'writes a valid compliance test' {
         $out = New-JLMaesterTest -RepoPath $script:repo -Pack cis-win11-intune-l1 -Recommendation 9.1 -Severity Medium -Source compliance `
             -ODataType '#microsoft.graph.windows10CompliancePolicy' -Property bitLockerEnabled -Expected True `
-            -SettingDisplayName 'Require BitLocker' -ValueDisplayName Require -Description 'BitLocker protects data at rest.' -Product Intune -Feature 'Device compliance' -Area 'System Security'
+            -SettingDisplayName 'Require BitLocker' -ValueDisplayName Require -Description 'BitLocker protects data at rest.' -Area 'System Security'
         $ps1 = Read-Text (Join-Path $script:packPath "tests/Test.$($out.Id).ps1")
         $ps1 | Should -Match ([regex]::Escape("Feature      = 'Device compliance',"))
         $ps1 | Should -Match ([regex]::Escape('        ODataType           = $ODataType'))
@@ -306,6 +306,37 @@ Describe 'New-JLMaesterTest' {
         Set-Content (Join-Path $script:repo 'skip.csv') ('Recommendation,SettingDisplayName,ValueDisplayName,SkipReason', '82.8,Infrared monitor service (irmon),Disabled or Not Installed,Set by script')
         (@(New-JLMaesterTest -RepoPath $script:repo -Path (Join-Path $script:repo 'skip.csv') -Pack cis-win11-intune-l1 -Severity Medium -Area 'System Services')).Id | Should -Be 'MP.JL.CISW11INT.L1.002'
         { Test-JLMaesterPack -RepoPath $script:repo -InformationAction SilentlyContinue } | Should -Not -Throw
+    }
+
+    It 'writes -InvestigateExpected and -InvestigateReason into the test and .md, from a CSV row too, and the pack still passes every check' {
+        $deny = @{
+            RepoPath = $script:repo; Pack = 'cis-win11-intune-l1'; Recommendation = '2.2.17'; Severity = 'Medium'; Platform = 'windows10'
+            SettingDefinitionId = 'device_vendor_msft_policy_config_userrights_denyaccessfromnetwork'; Operator = 'contains'; Expected = 'Guests'
+            SettingDisplayName = 'Deny Access From Network'; ValueDisplayName = 'Guests'; Area = 'User Rights'
+            InvestigateExpected = '^(?!ADD YOUR\b).*\bDomain Admins$|-512$', '^Local account$'; InvestigateReason = "Domain systems only; it's not a fail."
+        }
+        $out = New-JLMaesterTest @deny
+        $out.InvestigateExpected | Should -Be $deny.InvestigateExpected
+        $ps1 = Read-Text (Join-Path $script:packPath "tests/Test.$($out.Id).ps1")
+        $ps1 | Should -Match ([regex]::Escape("        [string[]] `$InvestigateExpected = ('^(?!ADD YOUR\b).*\bDomain Admins$|-512$', '^Local account$'),"))
+        $ps1 | Should -Match ([regex]::Escape("        [string] `$InvestigateReason = 'Domain systems only; it''s not a fail.',"))
+        $ps1 | Should -Match ([regex]::Escape('        InvestigateExpected = $InvestigateExpected'))
+        $ps1 | Should -Match ([regex]::Escape('        InvestigateReason   = $InvestigateReason'))
+        $md = Read-Text (Join-Path $script:packPath "tests/Test.$($out.Id).md")
+        $md | Should -Match ([regex]::Escape("no passing policy also sets a value matching ``^(?!ADD YOUR\b).*\bDomain Admins$|-512$``, ``^Local account$``, the result is Investigate: Domain systems only; it's not a fail."))
+        { Test-JLMaesterPack -RepoPath $script:repo -InformationAction SilentlyContinue } | Should -Not -Throw
+
+        { New-JLMaesterTest @deny -Recommendation 2.2.18 -FunctionName Test-JLTwo -InvestigateReason '' -WhatIf } | Should -Throw '*needs -InvestigateReason*'
+        { New-JLMaesterTest @deny -Recommendation 2.2.18 -FunctionName Test-JLTwo -InvestigateExpected '(' -WhatIf } | Should -Throw '*not a valid regular expression*'
+        $plain = @{} + $deny; $plain.Remove('InvestigateExpected')
+        { New-JLMaesterTest @plain -Recommendation 2.2.18 -FunctionName Test-JLTwo -WhatIf } | Should -Throw '*goes with -InvestigateExpected*'
+
+        # A CSV cell takes several patterns separated by ';'.
+        $csv = Join-Path $script:repo 'investigate.csv'
+        @([pscustomobject]@{ Recommendation = '2.2.19'; SettingDefinitionId = 'device_vendor_msft_policy_config_userrights_denylocallogon'; Operator = 'contains'; Expected = 'Guests'
+                SettingDisplayName = 'Deny Local Log On'; ValueDisplayName = 'Guests'; InvestigateExpected = 'Enterprise Admins$;Domain Admins$'; InvestigateReason = 'Domain systems only.' }) | Export-Csv $csv -NoTypeInformation
+        $rows = @(New-JLMaesterTest -RepoPath $script:repo -Path $csv -Pack cis-win11-intune-l1 -Severity Medium -Platform windows10 -Area 'User Rights' -WhatIf)
+        $rows[0].Ps1 | Should -Match ([regex]::Escape("        [string[]] `$InvestigateExpected = ('Enterprise Admins$', 'Domain Admins$'),"))
     }
 
     It 'words the title and .md for each operator' {
@@ -390,13 +421,18 @@ Describe 'New-JLMaesterTest' {
             -SettingDisplayName 'Require BitLocker' -ValueDisplayName Require -WhatIf } | Should -Throw '*Pass -Area*'
     }
 
-    It 'takes Product from the framework file and Feature from its Name, and lets -Product and -Feature override them' {
+    It 'takes Product from the framework file and Feature from the source, and lets -Product and -Feature override them' {
         $out = New-JLMaesterTest -RepoPath $script:repo @script:Cortana -WhatIf
         $out.Ps1 | Should -Match ([regex]::Escape("Product      = 'Intune',"))
-        $out.Ps1 | Should -Match ([regex]::Escape("Feature      = 'CIS Microsoft Intune for Windows 11 Benchmark (L1)',"))
-        $out = New-JLMaesterTest -RepoPath $script:repo @script:Cortana -Product Windows -Feature 'Other benchmark' -WhatIf
+        $out.Ps1 | Should -Match ([regex]::Escape("Feature      = 'Device configuration',"))
+        $out = New-JLMaesterTest -RepoPath $script:repo @script:Cortana -Product Windows -Feature 'Other feature' -WhatIf
         $out.Ps1 | Should -Match ([regex]::Escape("Product      = 'Windows',"))
-        $out.Ps1 | Should -Match ([regex]::Escape("Feature      = 'Other benchmark',"))
+        $out.Ps1 | Should -Match ([regex]::Escape("Feature      = 'Other feature',"))
+        $compliance = @{ RepoPath = $script:repo; Pack = 'cis-win11-intune-l1'; Recommendation = '9.9'; Severity = 'Medium'; SettingDisplayName = 'Require BitLocker'; ValueDisplayName = 'Require'; Area = 'System Security'; WhatIf = $true }
+        (New-JLMaesterTest @compliance -Source compliance -ODataType '#microsoft.graph.windows10CompliancePolicy' -Property bitLockerEnabled -Expected True).Ps1 | Should -Match ([regex]::Escape("Feature      = 'Device compliance',"))
+        (New-JLMaesterTest @compliance -Source deviceConfiguration -ODataType '#microsoft.graph.windows10GeneralConfiguration' -Property bitLockerEnabled -Expected True).Ps1 | Should -Match ([regex]::Escape("Feature      = 'Device configuration',"))
+        (New-JLMaesterTest @compliance -Source tenantSetting -Property secureByDefault -Expected True).Ps1 | Should -Match ([regex]::Escape("Feature      = 'Tenant administration',"))
+        (New-JLMaesterTest @compliance -SkipReason 'Set by script').Ps1 | Should -Match ([regex]::Escape("Feature      = 'Device configuration',"))
     }
 
     It 'stops when the framework file has no Product and -Product is not passed' {
@@ -537,9 +573,10 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
                 }
                 '^beta/deviceManagement/configurationPolicies\?' {
                     [pscustomobject]@{ value = @(
-                            [pscustomobject]@{ id = 'p1'; name = 'W11_D_CISL1_AboveLock'; platforms = 'windows10' }
+                            [pscustomobject]@{ id = 'p1'; name = 'W11_D_CISL1_AboveLock'; platforms = 'windows10'; templateReference = [pscustomobject]@{ templateFamily = 'none' } }
                             [pscustomobject]@{ id = 'p2'; name = 'Other'; platforms = 'windows10' }
-                            [pscustomobject]@{ id = 'p3'; name = 'W11_D_CISL1_SMB'; platforms = 'windows10' }
+                            # An Endpoint security policy: its tests get Feature Endpoint security.
+                            [pscustomobject]@{ id = 'p3'; name = 'W11_D_CISL1_SMB'; platforms = 'windows10'; templateReference = [pscustomobject]@{ templateFamily = 'endpointSecurityAttackSurfaceReduction' } }
                             [pscustomobject]@{ id = 'p4'; name = 'MAC_D_CISL1_Energy'; platforms = 'macOS' }
                         )
                     }
@@ -710,7 +747,7 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
     It 'fills the test from the policy and writes the same file as the manual parameters' {
         $repo = New-FixtureRepo
         $null = New-FixturePack -Repo $repo
-        $out = New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana*' -Description 'Cortana should not answer voice requests while the device is locked.' -Product Intune -Feature 'CIS Microsoft Intune for Windows 11 Benchmark (L1)' -Area 'Above Lock'
+        $out = New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana*' -Description 'Cortana should not answer voice requests while the device is locked.' -Area 'Above Lock'
         $out.Title | Should -Be 'Allow Cortana Above Lock is set to Block'
         Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.001.ps1') | Should -BeExactly $script:CortanaPs1
         Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.001.md') | Should -Match ([regex]::Escape('- [Microsoft Learn](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-abovelock)'))
@@ -721,6 +758,8 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $null = New-FixturePack -Repo $repo
         $out = New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 4.4.2 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Configure SMB v1 client driver' -ValueDisplayName Enabled -Area 'MS Security Guide'
         $out.Title | Should -Be 'Configure SMB v1 client driver is set to Enabled: Disable driver (recommended)'
+        # Read from an Endpoint security policy.
+        $out.Ps1 | Should -Match ([regex]::Escape("Feature      = 'Endpoint security',"))
         $out.Children.SettingDefinitionId | Should -Be 'smb_driver'
         $ps1 = Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.001.ps1')
         $ps1 | Should -Match ([regex]::Escape("[string[]] `$ChildSettingDefinitionId = 'smb_driver',"))

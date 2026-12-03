@@ -32,7 +32,7 @@ function Find-JLIntuneSetting {
         throw 'Not connected to Microsoft Graph. Run Connect-Maester (or Connect-MgGraph -Scopes DeviceManagementConfiguration.Read.All) first.'
     }
 
-    $policies = @(Invoke-JLGraphGet -Uri 'beta/deviceManagement/configurationPolicies?$select=id,name,platforms' | Where-Object { $_.name -like $PolicyName })
+    $policies = @(Invoke-JLGraphGet -Uri 'beta/deviceManagement/configurationPolicies?$select=id,name,platforms,templateReference' | Where-Object { $_.name -like $PolicyName })
     if ($policies.Count -eq 0) { Write-Warning "No settings catalog policy is named like '$PolicyName'."; return }
 
     foreach ($policy in $policies) {
@@ -53,6 +53,9 @@ function Find-JLIntuneSetting {
                     PolicyName                = [string]$policy.name
                     PolicyId                  = [string]$policy.id
                     Platform                  = [string]$policy.platforms
+                    # The policy's template family: endpointSecurity... for an Endpoint security policy, none for a
+                    # plain settings catalog policy.
+                    TemplateFamily            = [string]$policy.templateReference.templateFamily
                     SettingDefinitionId       = $flat.Id
                     # The setting this one is nested under, such as the Administrative Templates setting whose Enabled
                     # holds it; empty at the top.

@@ -81,6 +81,14 @@ function New-JLMaesterTest {
         -ChildValueDisplayName replace the policy's names in the title and .md, such as '32,768 or more'.
     .PARAMETER NoChildren
         With -FromPolicy, check only the setting, not the children the policy configures under it.
+    .PARAMETER InvestigateExpected
+        One setting only: regular expressions (case-insensitive) for values the recommendation asks for only in some
+        cases, such as the domain groups of a STIG user right that only domain-joined devices have. When the test
+        passes but a pattern matches none of the passing policies' values, the result is Investigate instead of Passed;
+        a failing test still fails. Several patterns are separated by ';' in a CSV cell. Needs -InvestigateReason.
+    .PARAMETER InvestigateReason
+        With -InvestigateExpected: why a missing value needs a look rather than a fail, shown with the result and in
+        the .md.
     .PARAMETER Replace
         Rewrites the test that already checks -Recommendation, under the same ID: its files, README row and CHANGELOG
         line (the framework requirement stays). -Severity and -Description default to the old test's.
@@ -91,9 +99,10 @@ function New-JLMaesterTest {
         The product the Maester report groups the test under (its Category). Defaults to Product in the pack's
         framework file, such as Intune.
     .PARAMETER Feature
-        The feature within the product. Defaults to the framework file's Name without '(Level n)', followed by the
-        pack's level, such as CIS Microsoft Intune for Windows 11 Benchmark (L1), so -Feature in Invoke-Maester picks
-        one level.
+        The Intune feature the setting is in, as Maester's own Intune tests name it. Defaults to where the setting
+        lives: Device configuration for settingsCatalog and deviceConfiguration (Endpoint security when -FromPolicy
+        reads it from an Endpoint security policy), Device compliance for compliance, Tenant administration for
+        tenantSetting, and Device configuration for a -SkipReason test.
     .PARAMETER Area
         The section the setting is in, such as Above Lock; the report filters on it. Defaults to the setting's own
         Intune category, the last level of its category path (-CategoryPath, or read by -FromPolicy): Sleep Settings
@@ -112,7 +121,8 @@ function New-JLMaesterTest {
             -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana Above Lock' -ValueDisplayName Block `
             -Description 'Cortana should not answer voice requests while the device is locked.' -WhatIf
 
-        Takes Area from the setting's Intune category, Product and Feature from the framework file, then returns both
+        Takes Area from the setting's Intune category, Product from the framework file and Feature from the source
+        (Device configuration), then returns both
         drafts without writing.
     .EXAMPLE
         New-JLMaesterTest -Path .\tests.csv -Pack cis-win11-intune-l1 -WhatIf
@@ -151,6 +161,8 @@ function New-JLMaesterTest {
         [string[]] $ChildValueDisplayName = @(),
         [ValidateSet('eq', 'ne', 'gt', 'ge', 'lt', 'le', 'in', 'notIn', 'contains', 'match', 'exists')] [string[]] $ChildOperator = @(),
         [switch] $NoChildren,
+        [string[]] $InvestigateExpected = @(),
+        [string] $InvestigateReason,
         [Parameter(ParameterSetName = 'Single')] [switch] $Replace,
         [string] $Level,
         [string] $Title,
@@ -230,22 +242,16 @@ function New-JLMaesterTest {
     }
     if (-not $Level) { $Level = $packLevel }
 
-    # Product and Feature are the same for every test of a pack: Product from the framework file, Feature from its Name
-    # with the pack's level, such as 'CIS Microsoft Intune for Windows 11 Benchmark (L1)', so -Feature picks one level.
+    # Product is the same for every test of a pack, from the framework file. Feature is set below, from the source.
     if (-not $Product) {
         if ($info.Framework.PSObject.Properties['Product'] -and $info.Framework.Product) { $Product = [string]$info.Framework.Product }
         else { throw "tests/frameworks/$($info.FrameworkKey).json has no Product; add one (such as `"Product`": `"Intune`") or pass -Product." }
     }
-    if (-not $Feature) {
-        if (-not $benchmark) { throw "tests/frameworks/$($info.FrameworkKey).json has no Name; add one or pass -Feature." }
-        $Feature = if ($packLevel) { "$benchmark ($packLevel)" } else { $benchmark }
-    }
     if ($Product.Length -gt 40) { throw "Product '$Product' is longer than 40 characters." }
-    if ($Feature.Length -gt 60) { throw "Feature '$Feature' is longer than 60 characters." }
 
     # A skipped test checks no setting: it only names the recommendation and why the pack can't check it.
     if ($SkipReason) {
-        $settingParams = @('FromPolicy', 'SettingDefinitionId', 'Platform', 'Property', 'ODataType', 'Expected', 'Operator', 'ChildSettingDefinitionId', 'ChildExpected', 'ChildDisplayName', 'ChildValueDisplayName', 'ChildOperator', 'NoChildren', 'CspUrl', 'CspTitle')
+        $settingParams = @('FromPolicy', 'SettingDefinitionId', 'Platform', 'Property', 'ODataType', 'Expected', 'Operator', 'ChildSettingDefinitionId', 'ChildExpected', 'ChildDisplayName', 'ChildValueDisplayName', 'ChildOperator', 'NoChildren', 'InvestigateExpected', 'InvestigateReason', 'CspUrl', 'CspTitle')
         $given = @($settingParams | Where-Object { $PSBoundParameters.ContainsKey($_) })
         if ($given.Count) { throw "-SkipReason writes a test that checks no setting; leave out -$($given -join ', -')." }
         if ($PSBoundParameters.ContainsKey('Source')) { throw '-SkipReason writes a test that checks no setting; leave out -Source.' }
@@ -254,7 +260,8 @@ function New-JLMaesterTest {
         if (-not $Area) { throw 'With -SkipReason, pass -Area, such as System Services.' }
     }
 
-    # Read the setting from a policy in the tenant
+    # Read the setting from a policy in the tenant; its template family tells an Endpoint security policy (Feature).
+    $templateFamily = ''
     $pickedChildren = $false
     $SettingDefinitionId = @($SettingDefinitionId | Where-Object { $_ })
     # Several settings that one recommendation needs, each checked on its own (Test-JlIntuneSetting): the same timer
@@ -288,6 +295,7 @@ function New-JLMaesterTest {
             $CategoryPath = $shared -join ' > '
         }
         if (-not $Platform) { $Platform = (@($first[0].Platform -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1) }
+        $templateFamily = [string]$first[0].TemplateFamily
         if (-not $CspUrl -and $first[0].InfoUrls.Count) { $CspUrl = $first[0].InfoUrls[0] }
         if ($Operator -ne 'exists' -and -not $Expected) {
             # A choice setting's option ids differ per setting, so Expected is one value per setting, in order.
@@ -330,6 +338,7 @@ function New-JLMaesterTest {
         if (-not $SettingDisplayName -or [System.Management.Automation.WildcardPattern]::ContainsWildcardCharacters($SettingDisplayName)) { $SettingDisplayName = & $bare $hit.DisplayName }
         if (-not $CategoryPath) { $CategoryPath = $hit.CategoryPath }
         if (-not $Platform) { $Platform = (@($hit.Platform -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1) }
+        $templateFamily = [string]$hit.TemplateFamily
         if (-not $CspUrl -and $hit.InfoUrls.Count) { $CspUrl = $hit.InfoUrls[0] }
         # exists checks only that the setting has a value, so the policy's value is not read: it would end up in the
         # test file and .md (for a logon message, the tenant's own text).
@@ -436,7 +445,28 @@ function New-JLMaesterTest {
                 if (@($pair.Value).Count -ne $childCount) { throw "-ChildSettingDefinitionId has $childCount value(s) and -$($pair.Key) $(@($pair.Value).Count); pass one of each per child setting." }
             }
         } elseif ($ChildExpected.Count -or $ChildDisplayName.Count -or $ChildValueDisplayName.Count) { throw 'Pass -ChildSettingDefinitionId with the other -Child parameters.' }
+        $InvestigateExpected = @($InvestigateExpected | Where-Object { $_ })
+        if ($InvestigateExpected.Count) {
+            if ($several) { throw '-InvestigateExpected goes with one setting.' }
+            if (-not $InvestigateReason -or -not $InvestigateReason.Trim()) { throw '-InvestigateExpected needs -InvestigateReason: why a missing value needs a look rather than a fail.' }
+            foreach ($pattern in $InvestigateExpected) {
+                try { $null = [regex]::new($pattern) } catch { throw "-InvestigateExpected '$pattern' is not a valid regular expression: $($_.Exception.InnerException.Message)" }
+            }
+        } elseif ($InvestigateReason) { throw '-InvestigateReason goes with -InvestigateExpected.' }
     }
+    # Feature is the Intune feature, as Maester's own Intune tests name it (Device configuration, Device compliance, ...).
+    if (-not $Feature) {
+        $Feature = if ($SkipReason) { 'Device configuration' }
+        else {
+            switch ($Source) {
+                'settingsCatalog' { if ($templateFamily -like 'endpointSecurity*') { 'Endpoint security' } else { 'Device configuration' } }
+                'deviceConfiguration' { 'Device configuration' }
+                'compliance' { 'Device compliance' }
+                'tenantSetting' { 'Tenant administration' }
+            }
+        }
+    }
+    if ($Feature.Length -gt 60) { throw "Feature '$Feature' is longer than 60 characters." }
     # Area defaults to the setting's own Intune category, the last level of the path: 'Administrative Templates >
     # System > Power Management > Sleep Settings' becomes 'Sleep Settings'. The .md keeps the whole path.
     if (-not $Area) {
@@ -580,6 +610,14 @@ function New-JLMaesterTest {
                 $ps1.Add('')
             }
         }
+        if ($InvestigateExpected.Count) {
+            $ps1.Add('        # Values asked for only in some cases (regular expressions): when one matches no value, a pass is Investigate.')
+            $ps1.Add("        [string[]] `$InvestigateExpected = $(& $listLiteral $InvestigateExpected),")
+            $ps1.Add('')
+            $ps1.Add('        # Why a missing InvestigateExpected value needs a look rather than a fail.')
+            $ps1.Add("        [string] `$InvestigateReason = $(ConvertTo-JLQuoted -Text $InvestigateReason.Trim()),")
+            $ps1.Add('')
+        }
         $ps1.Add("        # Only policies whose name matches this wildcard count, such as 'W11-CIS-*'. Empty uses the JLIntune.PolicyNameFilter setting.")
         $ps1.Add('        [string] $PolicyNameFilter,')
         $ps1.Add('')
@@ -601,6 +639,7 @@ function New-JLMaesterTest {
         $splat.Expected = '$Expected'
         if ($childCount) { $splat.ChildSettingDefinitionId = '$ChildSettingDefinitionId'; $splat.ChildExpected = '$ChildExpected' }
         if ($childOperators) { $splat.ChildOperator = '$ChildOperator' }
+        if ($InvestigateExpected.Count) { $splat.InvestigateExpected = '$InvestigateExpected'; $splat.InvestigateReason = '$InvestigateReason' }
         $splat.PolicyNameFilter = '$PolicyNameFilter'
         $splat.IncludeUnassigned = '$IncludeUnassigned'
         $splat.AllowConflicts = '$AllowConflicts'
@@ -655,6 +694,11 @@ function New-JLMaesterTest {
         $passes = "The test passes when assigned $($policyKind -replace '^settings catalog policy', 'settings catalog policies') set each of $(& $joinAnd @($mdPaths | ForEach-Object { "**$_**" })) to $valueText, and no other assigned policy sets one of them to something else."
     }
     if ($Source -eq 'tenantSetting') { $passes = "The test passes when the tenant's Compliance policy settings set **$settingPath** to $valueText." }
+    if ($InvestigateExpected.Count) {
+        # Code spans show a pattern as written, with no Markdown escaping.
+        $patterns = @($InvestigateExpected | ForEach-Object { '`' + $_ + '`' }) -join ', '
+        $passes += " When it passes but no passing policy also sets a value matching $patterns, the result is Investigate: $($InvestigateReason.Trim())"
+    }
     if ($SkipReason) { $passes = "This test is always skipped: $($SkipReason.Trim().TrimEnd('.')). Check **$mdSetting** on the devices, or in the results of the script that sets it." }
     $levelText = if ($Level -match '^L(\d+)$') { " (Level $($Matches[1]))" } elseif ($Level) { " ($Level)" } else { '' }
     if (-not $Remediation -and $SkipReason) {
@@ -709,6 +753,7 @@ function New-JLMaesterTest {
         Area                = $Area
         SettingDefinitionId = $(if ($SkipReason) { '' } elseif ($Source -ne 'settingsCatalog') { $Property } elseif ($several) { , @($SettingDefinitionId) } else { $SettingDefinitionId[0] })
         Expected            = @($Expected | Where-Object { $null -ne $_ })
+        InvestigateExpected = @($InvestigateExpected)
         Children            = @(for ($i = 0; $i -lt $childCount; $i++) { [pscustomobject]@{ SettingDefinitionId = $ChildSettingDefinitionId[$i]; Operator = $(if ($ChildOperator.Count) { $ChildOperator[$i] } else { 'eq' }); Expected = $ChildExpected[$i]; DisplayName = $ChildDisplayName[$i]; ValueDisplayName = $ChildValueDisplayName[$i] } })
         # With -Replace, the title of the test it rewrites.
         Replaces            = $oldTitle

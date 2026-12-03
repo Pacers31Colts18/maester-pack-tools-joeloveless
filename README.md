@@ -21,7 +21,7 @@ The packs repository's `tools/*.ps1` scripts find the module on their own when t
 | Function | What it does |
 | --- | --- |
 | `New-JLMaesterPack` | A new pack for one baseline profile: manifest, guide, README, suite, framework file with the benchmark name and version, helpers, the repository README row and a CHANGELOG section. Undoes everything if the pack fails the checks |
-| `New-JLMaesterTest` | A setting test, numbered after the pack's last one (Area comes from the setting's Intune category, Product and Feature from the pack's framework file): `Test.<ID>.ps1` and `.md` from the template, the framework requirement, the README row, the CHANGELOG line and a version bump once the current version is released. `-FromPolicy` reads the ids from a policy in your tenant, with the child settings it configures under the setting (checked in the same policy; `-NoChildren` skips them); `-WhatIf` returns both drafts without writing. `-Path tests.csv` writes one test per row, all or nothing |
+| `New-JLMaesterTest` | A setting test, numbered after the pack's last one (Area comes from the setting's Intune category, Product from the pack's framework file, Feature from where the setting lives: Device configuration, Endpoint security, Device compliance or Tenant administration): `Test.<ID>.ps1` and `.md` from the template, the framework requirement, the README row, the CHANGELOG line and a version bump once the current version is released. `-FromPolicy` reads the ids from a policy in your tenant, with the child settings it configures under the setting (checked in the same policy; `-NoChildren` skips them); `-WhatIf` returns both drafts without writing. `-Path tests.csv` writes one test per row, all or nothing |
 | `Find-JLIntuneSetting` | Read-only lookup in your tenant's settings catalog policies: setting definition id, configured value, every option with its label, category |
 | `Sync-JLMaesterHelper` | Copies `shared/helpers` into every pack (`-Check` only compares) |
 | `Test-JLMaesterPack` | The checks CI runs: helpers in sync, `Test-MtPack` valid with Low risk and no findings, every test valid, the benchmark version named consistently, every test runnable |
@@ -37,8 +37,8 @@ cd C:\Users\jlove\GitHub\maester-packs-joeloveless
 Find-JLIntuneSetting -PolicyName 'W11_D_CISL1_*' -Name 'Allow Cortana*' | Format-List
 
 # Draft a test from that policy, review it, then write it. Area is the setting's own Intune category, such as
-# Personalization (the .md names the whole path; pass -Area to override it); Product and Feature come from
-# the pack's framework file.
+# Personalization (the .md names the whole path; pass -Area to override it); Product comes from
+# the pack's framework file, Feature from the source (Device configuration, or Endpoint security for such a policy).
 $draft = New-JLMaesterTest -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High `
     -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana Above Lock' -ValueDisplayName Block `
     -Description 'Cortana should not answer voice requests while the device is locked.' -WhatIf

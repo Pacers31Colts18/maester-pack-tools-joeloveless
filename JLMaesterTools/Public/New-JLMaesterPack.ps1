@@ -170,7 +170,7 @@ function New-JLMaesterPack {
         if ($BenchmarkUrl) { $framework.Url = $BenchmarkUrl }
         if ($Level) { $framework.Level = $Level }
         $framework.Product = $Product
-        $framework.Notes = 'The one place this pack''s benchmark name and version are set. Maester writes Version on every result row. Test-JLMaesterPack fails until the manifest Description, the guide Summary and both READMEs say v<Version>. New-JLMaesterTest gives every test Product from here and Feature from Name without (Level n), followed by the pack''s level, such as (L1); Maester ignores Product.'
+        $framework.Notes = 'The one place this pack''s benchmark name and version are set. Maester writes Version on every result row. Test-JLMaesterPack fails until the manifest Description, the guide Summary and both READMEs say v<Version>. New-JLMaesterTest gives every test Product from here; Feature is the Intune feature (Device configuration, ...), from where the setting lives.'
         $framework.Requirements = @()
         Write-JLFrameworkFile -Path (Join-Path $packPath "tests/frameworks/$FrameworkKey.json") -Framework ([pscustomobject]$framework)
 

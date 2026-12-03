@@ -33,7 +33,7 @@ function New-JLMaesterTestBatch {
     foreach ($name in $command.Parameters.Keys) { if ($name -notin $notColumns) { $names[$name] = $name } }
     $unknown = @($rows[0].PSObject.Properties.Name | Where-Object { -not $names.ContainsKey($_) })
     if ($unknown.Count) { throw "$Path has column(s) that are not New-JLMaesterTest parameters: $($unknown -join ', '). Columns can be: $(($names.Values | Sort-Object) -join ', ')." }
-    $lists = 'SettingDefinitionId', 'Expected', 'ChildSettingDefinitionId', 'ChildExpected', 'ChildDisplayName', 'ChildValueDisplayName', 'ChildOperator'
+    $lists = 'SettingDefinitionId', 'Expected', 'ChildSettingDefinitionId', 'ChildExpected', 'ChildDisplayName', 'ChildValueDisplayName', 'ChildOperator', 'InvestigateExpected'
 
     # --- Draft every row ----------------------------------------------------------------------------------------------
     # The drafts are not on disk, so each row of a pack gets the next number by hand, in row order.
