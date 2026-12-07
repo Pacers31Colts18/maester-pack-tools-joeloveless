@@ -152,6 +152,17 @@ Describe 'New-JLMaesterPack' {
         Read-Text (Join-Path $script:repo 'README.md') | Should -Be $readme
     }
 
+    It 'draws a 1200x630 banner and replaces it only with -Force' -Skip:(-not ($IsWindows -and (@("$env:LOCALAPPDATA\Microsoft\Windows\Fonts\IBMPlexMono-Regular.ttf", "$env:WINDIR\Fonts\IBMPlexMono-Regular.ttf") | Where-Object { Test-Path $_ }))) {
+        $banner = Join-Path $script:packPath 'assets/banner.png'
+        Add-Type -AssemblyName System.Drawing
+        $image = [System.Drawing.Image]::FromFile($banner)
+        $image.Width | Should -Be 1200
+        $image.Height | Should -Be 630
+        $image.Dispose()
+        { New-JLMaesterBanner -Pack cis-win11-intune-l1 -RepoPath $script:repo } | Should -Throw '*already exists*'
+        (New-JLMaesterBanner -Pack cis-win11-intune-l1 -RepoPath $script:repo -Force).FullName | Should -Be (Get-Item $banner).FullName
+    }
+
     It 'writes nothing with -WhatIf' {
         New-JLMaesterPack -RepoPath $script:repo -Folder p3 -Code JL.P3 -Name P3 -FrameworkKey p3 -BenchmarkName B -BenchmarkVersion 1.0 -WhatIf
         Test-Path (Join-Path $script:repo 'p3') | Should -BeFalse

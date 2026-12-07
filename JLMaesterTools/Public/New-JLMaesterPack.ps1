@@ -6,7 +6,8 @@ function New-JLMaesterPack {
         Runs New-MtPack for the Guid and Maester's own checks of the Id and Code, then writes the repository's layout:
         maester-pack.json (read-only Graph scopes, Banner assets/banner.png), maester-pack.guide.json, README.md,
         tests/suite.json and the framework file that holds the benchmark name and version. It creates the assets
-        folder but not the banner: add assets/banner.png (PNG, at most 1 MB) before the first release. Copies the shared helpers in, adds the pack's row to
+        folder and draws assets/banner.png with New-JLMaesterBanner; if that fails (not Windows, or no IBM Plex Mono) you
+        get a warning and no banner. Copies the shared helpers in, adds the pack's row to
         the repository README and a '## <folder> 0.1.0' section to CHANGELOG.md, then runs Test-JLMaesterPack on it.
         If anything fails, the pack folder is removed and the README and CHANGELOG are put back.
 
@@ -124,7 +125,6 @@ function New-JLMaesterPack {
             Categories      = @($Categories)
         }
         Write-JLTextFile -Path (Join-Path $packPath 'maester-pack.json') -Text ($manifest | ConvertTo-Json -Depth 6)
-        # The banner image is added by hand; until it is, git does not track the empty folder.
         New-Item -ItemType Directory -Path (Join-Path $packPath 'assets') -Force | Out-Null
 
         $guide = [ordered]@{
@@ -238,6 +238,9 @@ The pack's Code and test IDs stay the same, so ``Update-MtPack`` moves everyone 
 | --- | --- | --- | --- |
 "@
         Write-JLTextFile -Path (Join-Path $packPath 'README.md') -Text $readme
+
+        try { $null = New-JLMaesterBanner -Pack $Folder -RepoPath $repo }
+        catch { Write-Warning "No banner for $Folder`: $($_.Exception.Message) Run New-JLMaesterBanner -Pack $Folder before the first release." }
 
         Sync-JLMaesterHelper -RepoPath $repo -InformationAction SilentlyContinue
         $checks = if ($profileText) { "$BenchmarkName v$BenchmarkVersion, $profileText" } else { "$BenchmarkName v$BenchmarkVersion" }
