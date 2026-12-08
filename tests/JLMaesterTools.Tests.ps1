@@ -531,6 +531,13 @@ Describe 'New-JLMaesterTest -Path' {
         { New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1 } | Should -Throw '*not New-JLMaesterTest parameters: Severty*'
     }
 
+    It 'keeps an Expected with ; whole unless the operator takes several values' {
+        Set-Content $script:csv ($script:CsvHeader, '2.1,High,sam,O:BAG:BAD:(A;;RC;;;BA),,SAM,O:BAG:BAD:(A;;RC;;;BA),Above Lock,Above Lock,', $script:CsvRows[2])
+        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1 -WhatIf)
+        $out[0].Ps1 | Should -Match ([regex]::Escape("[string[]] `$Expected = 'O:BAG:BAD:(A;;RC;;;BA)',"))
+        $out[1].Ps1 | Should -Match ([regex]::Escape("[string[]] `$Expected = ('a_0', 'a_1'),"))
+    }
+
     It 'takes Pack from a column and parameters passed with -Path as defaults for every row' {
         Set-Content $script:csv ('Pack,Recommendation,SettingDefinitionId,Expected,SettingDisplayName,ValueDisplayName,Area', 'cis-win11-intune-l1,1.1,a,a_0,Setting A,Block,Above Lock')
         $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Severity Low -WhatIf)
@@ -1115,6 +1122,31 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $out = New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana Above Lock' -ValueDisplayName Allow -Description 'x' -Product Intune -Feature F -Area A -WhatIf
         $out.Expected | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_1'
         { New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana Above Lock' -ValueDisplayName Maybe -Description 'x' -Product Intune -Feature F -Area A -WhatIf } | Should -Throw '*no option labelled*Block*Allow*'
+    }
+}
+
+Describe 'Graph reads of a New-JLMaesterTest -Path run' {
+    BeforeAll {
+        Mock Invoke-MgGraphRequest -ModuleName JLMaesterTools { [pscustomobject]@{ value = @('a', 'b') } }
+    }
+    AfterEach { & (Get-Module JLMaesterTools) { $script:JLGraphCache = $null } }
+
+    It 'reads a URI once while the cache is on, and every time while it is off' {
+        $read = & (Get-Module JLMaesterTools) {
+            $script:JLGraphCache = @{}
+            Invoke-JLGraphGet -Uri 'beta/x'
+            Invoke-JLGraphGet -Uri 'beta/x'
+        }
+        $read | Should -Be 'a', 'b', 'a', 'b'
+        Should -Invoke Invoke-MgGraphRequest -ModuleName JLMaesterTools -Times 1 -Exactly -Scope It
+        $null = & (Get-Module JLMaesterTools) { $script:JLGraphCache = $null; Invoke-JLGraphGet -Uri 'beta/x'; Invoke-JLGraphGet -Uri 'beta/x' }
+        Should -Invoke Invoke-MgGraphRequest -ModuleName JLMaesterTools -Times 3 -Exactly -Scope It
+    }
+
+    It 'turns the cache off when the run ends, also when it fails' {
+        $repo = New-FixtureRepo
+        { New-JLMaesterTest -RepoPath $repo -Path (Join-Path $repo 'missing.csv') } | Should -Throw '*does not exist*'
+        & (Get-Module JLMaesterTools) { $null -eq $script:JLGraphCache } | Should -BeTrue
     }
 }
 

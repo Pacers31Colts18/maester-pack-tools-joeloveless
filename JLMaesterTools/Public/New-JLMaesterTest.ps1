@@ -20,8 +20,10 @@ function New-JLMaesterTest {
         writes nothing and returns both drafts in Ps1 and Markdown, to review before writing.
     .PARAMETER Path
         A CSV file with one test per row; the columns are this command's parameter names (Recommendation, Severity,
-        FromPolicy, SettingDisplayName, ValueDisplayName, Area, Description, ...). Empty cells are left out; Expected
-        and the Child* columns take several values separated by ';'. Other parameters passed with -Path, such as -Pack,
+        FromPolicy, SettingDisplayName, ValueDisplayName, Area, Description, ...). Empty cells are left out;
+        SettingDefinitionId and the Child* columns take several values separated by ';', and so does Expected when the
+        Operator is in, notIn or contains or there are several SettingDefinitionId (otherwise it is one value). Graph
+        reads are cached for the run. Other parameters passed with -Path, such as -Pack,
         apply to every row and a cell overrides them. A row without a Recommendation is skipped and listed in a
         warning (Export-JLMaesterTestCsv writes every setting; fill in the ones to test). All or nothing: every row
         is drafted first, and if any fails nothing is written. Get-MtTest and Test-MtPack then run once; if they
@@ -192,7 +194,10 @@ function New-JLMaesterTest {
         $defaults = @{}
         $runOnly = @('Path', 'RepoPath', 'WhatIf', 'Confirm') + [System.Management.Automation.PSCmdlet]::CommonParameters
         foreach ($key in $PSBoundParameters.Keys) { if ($key -notin $runOnly) { $defaults[$key] = $PSBoundParameters[$key] } }
-        return New-JLMaesterTestBatch -Path $Path -Defaults $defaults -RepoPath $RepoPath
+        # Every row looks up the same policies, so Graph reads are kept for this run only (Invoke-JLGraphGet).
+        $script:JLGraphCache = @{}
+        try { return New-JLMaesterTestBatch -Path $Path -Defaults $defaults -RepoPath $RepoPath }
+        finally { $script:JLGraphCache = $null }
     }
     $repo = Resolve-JLPacksRepo -RepoPath $RepoPath
     $info = Resolve-JLPack -Repo $repo -Pack $Pack

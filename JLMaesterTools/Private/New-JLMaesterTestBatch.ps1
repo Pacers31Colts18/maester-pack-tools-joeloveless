@@ -5,8 +5,10 @@ function New-JLMaesterTestBatch {
 
     .DESCRIPTION
         Columns are New-JLMaesterTest parameter names (any case); an unknown column stops the run. Empty cells are left
-        out. SettingDefinitionId, Expected and the Child* columns take several values separated by ';'. Parameters passed with -Path apply to
-        every row (-Defaults); a cell overrides them for its row.
+        out. SettingDefinitionId and the Child* columns take several values separated by ';'. Expected does too, but only
+        when the row's Operator is in, notIn or contains, or it has several SettingDefinitionId; otherwise the cell is
+        one value, ';' and all (such as an SDDL string). Parameters passed with -Path apply to every row (-Defaults); a
+        cell overrides them for its row.
 
         Every row is drafted first (with its -FromPolicy lookup), and recommendations and function names are checked
         for duplicates within the CSV. Rows are numbered in order from the pack's next free test number. If any row fails, nothing is written and the error lists every failing row.
@@ -33,7 +35,8 @@ function New-JLMaesterTestBatch {
     foreach ($name in $command.Parameters.Keys) { if ($name -notin $notColumns) { $names[$name] = $name } }
     $unknown = @($rows[0].PSObject.Properties.Name | Where-Object { -not $names.ContainsKey($_) })
     if ($unknown.Count) { throw "$Path has column(s) that are not New-JLMaesterTest parameters: $($unknown -join ', '). Columns can be: $(($names.Values | Sort-Object) -join ', ')." }
-    $lists = 'SettingDefinitionId', 'Expected', 'ChildSettingDefinitionId', 'ChildExpected', 'ChildDisplayName', 'ChildValueDisplayName', 'ChildOperator', 'InvestigateExpected'
+    # Expected is not here: whether its ';' separates values depends on the rest of the row.
+    $lists = 'SettingDefinitionId', 'ChildSettingDefinitionId', 'ChildExpected', 'ChildDisplayName', 'ChildValueDisplayName', 'ChildOperator', 'InvestigateExpected'
 
     # --- Draft every row ----------------------------------------------------------------------------------------------
     # The drafts are not on disk, so each row of a pack gets the next number by hand, in row order.
@@ -51,6 +54,11 @@ function New-JLMaesterTestBatch {
             $params[$name] = if ($name -in $lists) { @(($value -split ';').ForEach({ $_.Trim() }) | Where-Object { $_ }) }
             elseif ($command.Parameters[$name].ParameterType -eq [switch]) { [switch]($value.Trim() -match '^(true|yes|1)$') }
             else { $value.Trim() }
+        }
+        # Only a cell is split; an -Expected passed with -Path is already a list.
+        $cellExpected = [string]$rows[$i].PSObject.Properties['Expected'].Value
+        if ($cellExpected.Trim() -and ($params.Operator -in 'in', 'notIn', 'contains' -or @($params.SettingDefinitionId).Count -gt 1)) {
+            $params.Expected = @(($cellExpected -split ';').ForEach({ $_.Trim() }) | Where-Object { $_ })
         }
         if (-not $params.Recommendation) {
             $what = @($params.SettingDisplayName, $params.ChildDisplayName | Where-Object { $_ }) -join ': '
