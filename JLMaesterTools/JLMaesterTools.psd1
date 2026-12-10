@@ -9,6 +9,7 @@
     CompatiblePSEditions = @('Core')
     FunctionsToExport    = @(
         'Export-JLMaesterTestCsv'
+        'Export-JLMaesterTestDefinition'
         'Find-JLIntuneSetting'
         'New-JLMaesterBanner'
         'New-JLMaesterPack'

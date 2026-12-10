@@ -1273,6 +1273,104 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $out.Expected | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_1'
         { New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana Above Lock' -ValueDisplayName Maybe -Description 'x' -Product Intune -Feature F -Area A -WhatIf } | Should -Throw '*no option labelled*Block*Allow*'
     }
+    It 'writes a definition of the policies, children inline, ref and severity empty' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $result = Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo
+        $path = Join-Path $repo 'definitions/cis-win11-intune-l1.json'
+        $result.Path | Should -Be $path
+        $result.Entries | Should -Be 5
+        $json = Get-Content $path -Raw | ConvertFrom-Json
+        $json.schemaVersion | Should -Be 1
+        $json.baseline.id | Should -Be 'cis-win11-l1'
+        $json.baseline.name | Should -Be 'CIS Microsoft Intune for Windows 11 Benchmark'
+        $json.baseline.version | Should -Be '5.0.0'
+        $json.pack | Should -Be 'cis-win11-intune-l1'
+        $json.policies | Should -Be 'W11_D_CISL1_*'
+        $json.PSObject.Properties.Name | Should -Not -Contain 'compliancePolicies'
+        $all = @($json.recommendations)
+        $all.target.id | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock', 'smb', 'rpc', 'dev', 'ur_network'
+        @($all | Where-Object { $null -ne $_.ref -or $null -ne $_.test.severity }).Count | Should -Be 0
+        $above = $all[0]
+        $above.rule.op | Should -Be 'equals'
+        $above.rule.value | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_0'
+        $above.test.name | Should -Be 'Allow Cortana Above Lock'
+        $above.test.valueName | Should -Be 'Block'
+        $above.test.categoryPath | Should -Be 'Above Lock'
+        $above.test.platform | Should -Be 'windows10'
+        $above.test.cspUrl | Should -Be 'https://learn.microsoft.com/windows/client-management/mdm/policy-csp-abovelock'
+        $above.PSObject.Properties.Name | Should -Not -Contain 'children'
+        $smb = $all[1]
+        $smb.test.feature | Should -Be 'Endpoint security'
+        $smb.children.id | Should -Be 'smb_driver'
+        $smb.children[0].rule.value | Should -Be 'smb_driver_4'
+        $smb.children[0].valueName | Should -Be 'Disable driver (recommended)'
+        $all[2].children.id | Should -Be 'rpc_protocol', 'rpc_auth'
+        $all[2].children[0].name | Should -Be 'Protocol to use for outgoing RPC connections'
+        $all[3].children[0].rule.op | Should -Be 'onlyFrom'
+        $all[3].children[0].rule.values | Should -Be '{class-a}', '{class-b}'
+        $all[4].rule.op | Should -Be 'onlyFrom'
+        $all[4].rule.values | Should -Be '*S-1-5-32-544', '*S-1-5-32-555'
+        $all[4].test.name | Should -Be 'Access From Network'
+    }
+
+    It 'writes profile and compliance properties to a definition' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $path = Join-Path $repo 'ios.json'
+        $null = Export-JLMaesterTestDefinition -PolicyName 'IOS_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-ios-l1 -Path $path -RepoPath $repo -WarningAction SilentlyContinue
+        $json = Get-Content $path -Raw | ConvertFrom-Json
+        $all = @($json.recommendations)
+        $all.target.property | Should -Be 'iCloudBlockBackup', 'passcodeMinimumLength', 'passcodeMinutesOfInactivityBeforeLock', 'passcodeRequiredType', 'emailInDomainSuffixes',
+        'mediaContentRatingAustralia.movieRating', 'lockScreenFootnote', 'securityBlockJailbrokenDevices', 'osMinimumVersion',
+        'scheduledActionsForRule.scheduledActionConfigurations[actionType=block].gracePeriodHours', 'scheduledActionsForRule.scheduledActionConfigurations[actionType=notification].gracePeriodHours'
+        $all[0].target.type | Should -Be 'deviceConfiguration'
+        $all[0].target.odataType | Should -Be 'microsoft.graph.iosGeneralDeviceConfiguration'
+        $all[0].rule.value | Should -Be 'true'
+        $all[0].test.name | Should -Be 'iCloudBlockBackup'
+        $all[0].test.valueName | Should -Be 'Yes'
+        $all[0].test.categoryPath | Should -Be 'Device Restrictions'
+        $all[4].rule.op | Should -Be 'onlyFrom'
+        $json.compliancePolicies | Should -Be 'IOS_D_CISL1_*'
+    }
+
+    It 'leaves out of a definition what the pack already tests' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $null = New-JLMaesterTest -RepoPath $repo @script:Cortana
+        $common = @{ RepoPath = $repo; Pack = 'cis-win11-intune-l1'; Severity = 'High'; FromPolicy = 'W11_D_CISL1_*'; SettingDefinitionId = 'rpc' }
+        $null = New-JLMaesterTest @common -Recommendation 4.7.3 -ChildSettingDefinitionId rpc_protocol
+        $null = Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo
+        $all = @((Get-Content (Join-Path $repo 'definitions/cis-win11-intune-l1.json') -Raw | ConvertFrom-Json).recommendations)
+        $all.target.id | Should -Be 'smb', 'rpc', 'rpc', 'dev', 'ur_network'
+        # rpc: the setting alone, then its untested child on its own.
+        $all[1].PSObject.Properties.Name | Should -Not -Contain 'children'
+        $all[2].children.id | Should -Be 'rpc_auth'
+        $all[2].test.namedByChild | Should -BeTrue
+    }
+
+    It 'does not overwrite a definition without -Force, and takes a relative -Path from the current location' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $common = @{ PolicyName = 'W11_D_CISL1_*'; Pack = 'cis-win11-intune-l1'; BaselineId = 'cis-win11-l1'; RepoPath = $repo; Path = 'filled.json' }
+        Push-Location $repo
+        try { $null = Export-JLMaesterTestDefinition @common } finally { Pop-Location }
+        $path = Join-Path $repo 'filled.json'
+        Add-Content $path ' '
+        $hash = (Get-FileHash $path).Hash
+        { Push-Location $repo; try { Export-JLMaesterTestDefinition @common } finally { Pop-Location } } | Should -Throw '*already exists*-Force*'
+        (Get-FileHash $path).Hash | Should -Be $hash
+        Push-Location $repo
+        try { $null = Export-JLMaesterTestDefinition @common -Force } finally { Pop-Location }
+        (Get-FileHash $path).Hash | Should -Not -Be $hash
+    }
+
+    It 'writes no definition with -WhatIf' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $null = Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo -WhatIf
+        Test-Path (Join-Path $repo 'definitions') | Should -BeFalse
+    }
 }
 
 Describe 'Graph reads of a New-JLMaesterTest -Path run' {
