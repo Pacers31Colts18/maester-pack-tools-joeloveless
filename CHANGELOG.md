@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking: CSV files are gone. New-JLMaesterTest -Path reads a JSON definition, in EndpointBaseline's baseline format
+  with a test block per recommendation, and builds from the file alone, without reading the tenant.
+- Export-JLMaesterTestDefinition writes a definition from the tenant's policies and replaces Export-JLMaesterTestCsv.
+  It does not replace an existing file without -Force.
+
 ## 0.2.1
 
 - New-JLMaesterTest -Path splits an Expected cell on ';' only when the Operator is in, notIn or contains, or the row

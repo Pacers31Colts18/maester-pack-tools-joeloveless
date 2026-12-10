@@ -19,15 +19,13 @@ function New-JLMaesterTest {
         After writing, Get-MtTest and Test-MtPack must accept the pack; otherwise every change is undone. -WhatIf
         writes nothing and returns both drafts in Ps1 and Markdown, to review before writing.
     .PARAMETER Path
-        A CSV file with one test per row; the columns are this command's parameter names (Recommendation, Severity,
-        FromPolicy, SettingDisplayName, ValueDisplayName, Area, Description, ...). Empty cells are left out;
-        SettingDefinitionId and the Child* columns take several values separated by ';', and so does Expected when the
-        Operator is in, notIn or contains or there are several SettingDefinitionId (otherwise it is one value). Graph
-        reads are cached for the run. Other parameters passed with -Path, such as -Pack,
-        apply to every row and a cell overrides them. A row without a Recommendation is skipped and listed in a
-        warning (Export-JLMaesterTestCsv writes every setting; fill in the ones to test). All or nothing: every row
-        is drafted first, and if any fails nothing is written. Get-MtTest and Test-MtPack then run once; if they
-        reject the result, every file is put back. With -WhatIf it returns every draft.
+        A JSON definition with one test per recommendation, as Export-JLMaesterTestDefinition writes it: EndpointBaseline's
+        baseline format with a 'test' block (severity, description, name, valueName, ...). Parameters passed with -Path
+        are defaults for every entry and an entry's values override them, except -Pack, which overrides the file's
+        'pack'. Entries that share a ref are one test of several settings. An entry without a ref is skipped and listed
+        in a warning. All or nothing: every entry is drafted first, and if any fails nothing is written. Get-MtTest and
+        Test-MtPack then run once; if they reject the result, every file is put back. With -WhatIf it returns every
+        draft. The tenant is not read: the file is the definition.
     .PARAMETER Pack
         The pack folder, such as cis-win11-intune-l1.
     .PARAMETER Recommendation
@@ -49,9 +47,9 @@ function New-JLMaesterTest {
         scheduledActionsForRule.scheduledActionConfigurations[actionType=block].gracePeriodHours.
     .PARAMETER SettingDefinitionId
         The settings catalog setting definition id. With -FromPolicy, several when one recommendation needs each of
-        them, such as the same timer under Desktop Power, Laptop Battery Power and Laptop Power (';' between them in a
-        CSV cell): one test that passes only when every one passes on its own, without child settings. Their names and
-        categories come from the policy; -SettingDisplayName names them in the title.
+        them, such as the same timer under Desktop Power, Laptop Battery Power and Laptop Power (in a definition, entries
+        that share a ref): one test that passes only when every one passes on its own, without child settings. Their
+        names and categories come from the policy; -SettingDisplayName names them in the title.
     .PARAMETER ValueDisplayName
         The required value's label, such as 'Block'. With -FromPolicy it picks the option by label (of every setting,
         when there are several).
@@ -78,8 +76,7 @@ function New-JLMaesterTest {
         setting's value: '<setting> is set to Enabled: Disable driver (recommended)'.
     .PARAMETER ChildOperator
         How each child setting is compared, in the same order as the children: eq when left out. ge for a size 'or
-        greater', in for one of several values (separated by '|' in -ChildExpected, as a CSV cell already uses ';'
-        between children), exists for any value (no -ChildExpected needed). With -FromPolicy, -ChildDisplayName and
+        greater', in for one of several values (separated by '|' in -ChildExpected), exists for any value (no -ChildExpected needed). With -FromPolicy, -ChildDisplayName and
         -ChildValueDisplayName replace the policy's names in the title and .md, such as '32,768 or more'.
     .PARAMETER NoChildren
         With -FromPolicy, check only the setting, not the children the policy configures under it.
@@ -87,7 +84,7 @@ function New-JLMaesterTest {
         One setting only: regular expressions (case-insensitive) for values the recommendation asks for only in some
         cases, such as the domain groups of a STIG user right that only domain-joined devices have. When the test
         passes but a pattern matches none of the passing policies' values, the result is Investigate instead of Passed;
-        a failing test still fails. Several patterns are separated by ';' in a CSV cell. Needs -InvestigateReason.
+        a failing test still fails. Needs -InvestigateReason.
     .PARAMETER InvestigateReason
         With -InvestigateExpected: why a missing value needs a look rather than a fail, shown with the result and in
         the .md.
@@ -127,10 +124,10 @@ function New-JLMaesterTest {
         (Device configuration), then returns both
         drafts without writing.
     .EXAMPLE
-        New-JLMaesterTest -Path .\tests.csv -Pack cis-win11-intune-l1 -WhatIf
+        New-JLMaesterTest -Path .\definitions\cis-win11-intune-l1.json -WhatIf
 
-        Drafts one test per row of tests.csv (columns such as Recommendation, Severity, FromPolicy, SettingDisplayName,
-        ValueDisplayName, Area) and writes nothing. Without -WhatIf it writes them all, or none.
+        Drafts one test per recommendation of the definition and writes nothing. Without -WhatIf it writes them all,
+        or none.
     .EXAMPLE
         New-JLMaesterTest -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High -Platform windows10 -Area 'Above Lock' `
             -SettingDefinitionId device_vendor_msft_policy_config_abovelock_allowcortanaabovelock `
@@ -140,8 +137,8 @@ function New-JLMaesterTest {
     #>
     [CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Single')]
     param(
-        [Parameter(Mandatory, ParameterSetName = 'Csv')] [string] $Path,
-        [Parameter(Mandatory, ParameterSetName = 'Single')] [Parameter(ParameterSetName = 'Csv')] [string] $Pack,
+        [Parameter(Mandatory, ParameterSetName = 'Definition')] [string] $Path,
+        [Parameter(Mandatory, ParameterSetName = 'Single')] [Parameter(ParameterSetName = 'Definition')] [string] $Pack,
         [Parameter(Mandatory, ParameterSetName = 'Single')] [ValidatePattern('^[A-Za-z0-9]+([.-][A-Za-z0-9]+)*$')] [string] $Recommendation,
         # Required, except with -Replace (the old test's); checked in the body so -Replace can leave it out.
         [ValidateSet('Critical', 'High', 'Medium', 'Low', 'Info')] [string] $Severity,
@@ -179,6 +176,11 @@ function New-JLMaesterTest {
         [string] $SkipReason,
         [switch] $NoVersionBump,
         [string] $RepoPath = (Get-Location).Path,
+        # From a definition: the title and function name the child (test.namedByChild), as picking one with
+        # -FromPolicy does.
+        [Parameter(DontShow, ParameterSetName = 'Single')] [switch] $NamedByChild,
+        # From a definition: each of several -SettingDefinitionId as the .md names it, in place of -FromPolicy.
+        [Parameter(DontShow, ParameterSetName = 'Single')] [string[]] $SettingPath = @(),
         # Used by the -Path run: return the draft without asking ShouldProcess, and write without the Maester checks
         # (it runs them once, after every row).
         [Parameter(DontShow, ParameterSetName = 'Single')] [switch] $DraftOnly,
@@ -190,14 +192,11 @@ function New-JLMaesterTest {
 
     $ErrorActionPreference = 'Stop'
     Assert-JLMaester
-    if ($PSCmdlet.ParameterSetName -eq 'Csv') {
+    if ($PSCmdlet.ParameterSetName -eq 'Definition') {
         $defaults = @{}
         $runOnly = @('Path', 'RepoPath', 'WhatIf', 'Confirm') + [System.Management.Automation.PSCmdlet]::CommonParameters
         foreach ($key in $PSBoundParameters.Keys) { if ($key -notin $runOnly) { $defaults[$key] = $PSBoundParameters[$key] } }
-        # Every row looks up the same policies, so Graph reads are kept for this run only (Invoke-JLGraphGet).
-        $script:JLGraphCache = @{}
-        try { return New-JLMaesterTestBatch -Path $Path -Defaults $defaults -RepoPath $RepoPath }
-        finally { $script:JLGraphCache = $null }
+        return New-JLMaesterTestBatch -Path $Path -Defaults $defaults -RepoPath $RepoPath
     }
     $repo = Resolve-JLPacksRepo -RepoPath $RepoPath
     $info = Resolve-JLPack -Repo $repo -Pack $Pack
@@ -276,9 +275,13 @@ function New-JLMaesterTest {
     $settingPaths = @()
     $bare = { param($Text) ([string]$Text -replace ':\s*$', '').Trim() }
     if ($several) {
-        if (-not $FromPolicy) { throw 'Several -SettingDefinitionId need -FromPolicy: their names and categories come from the policy.' }
-        if ($Source -ne 'settingsCatalog') { throw '-FromPolicy reads settings catalog policies; use -Source settingsCatalog.' }
+        if (-not $FromPolicy -and $SettingPath.Count -ne $SettingDefinitionId.Count) { throw 'Several -SettingDefinitionId need -FromPolicy: their names and categories come from the policy.' }
+        if ($Source -ne 'settingsCatalog') { throw 'Several -SettingDefinitionId are settings catalog settings; use -Source settingsCatalog.' }
         if ($ChildSettingDefinitionId.Count -or $ChildExpected.Count -or $ChildDisplayName.Count -or $ChildValueDisplayName.Count -or $ChildOperator.Count) { throw 'Child settings go with one -SettingDefinitionId.' }
+    }
+    if ($several -and -not $FromPolicy) {
+        $settingPaths = $SettingPath
+    } elseif ($several) {
         $hits = @(foreach ($settingId in $SettingDefinitionId) {
                 $found = @(Find-JLIntuneSetting -PolicyName $FromPolicy -SettingDefinitionId ([System.Management.Automation.WildcardPattern]::Escape($settingId)) | Where-Object { $_.Value.Count -gt 0 })
                 if (-not $found.Count) { throw "No policy named like '$FromPolicy' sets '$settingId'." }
@@ -417,6 +420,10 @@ function New-JLMaesterTest {
 
     # Check the inputs
     $childCount = $ChildSettingDefinitionId.Count
+    if ($NamedByChild) {
+        if (-not $childCount) { throw 'test.namedByChild needs the child it names, in children.' }
+        $pickedChildren = $true
+    }
     if (-not $SkipReason) {
         if ($Source -eq 'settingsCatalog') {
             if (-not $SettingDefinitionId.Count) { throw 'Source settingsCatalog needs -SettingDefinitionId (or -FromPolicy).' }

@@ -113,6 +113,17 @@ function Test-JLAbovelockAllowcortanaabovelock {
         @{ ref = $Ref; target = @{ type = 'settingsCatalog'; id = $Id }; rule = @{ op = 'equals'; value = $Value }; test = $fields }
     }
 
+    function New-ManualEntry([string] $Ref, [string] $Name, [string] $Value, [hashtable] $Test = @{}) {
+        $fields = @{ skipReason = 'Set by script' }
+        foreach ($key in $Test.Keys) { $fields[$key] = $Test[$key] }
+        @{ ref = $Ref; target = @{ type = 'manual'; category = 'System Services'; name = $Name }; rule = @{ op = 'equals'; value = $Value }; test = $fields }
+    }
+
+    # The test and .md files of a pack, by name, to compare two repositories.
+    function Get-TestText([string] $Repo) {
+        Get-ChildItem (Join-Path $Repo 'cis-win11-intune-l1/tests') -Filter 'Test.*' | Sort-Object Name | ForEach-Object { "$($_.Name)`n$([System.IO.File]::ReadAllText($_.FullName))" }
+    }
+
     function Read-Text([string] $Path) { [System.IO.File]::ReadAllText($Path) -replace "`r`n", "`n" }
 }
 
@@ -397,13 +408,13 @@ Describe 'New-JLMaesterTest' {
         Get-ChildItem $script:repo -Recurse -File | ForEach-Object { "$($_.FullName)|$((Get-FileHash $_.FullName).Hash)" } | Should -Be $before
     }
 
-    It 'undoes everything when the run is stopped partway (Ctrl+C), alone or from a CSV' {
+    It 'undoes everything when the run is stopped partway (Ctrl+C), alone or from a definition' {
         $before = Get-ChildItem $script:repo -Recurse -File | ForEach-Object { "$($_.FullName)|$((Get-FileHash $_.FullName).Hash)" }
-        $csv = Join-Path $TestDrive 'stop.csv'
-        Set-Content $csv ('Recommendation,SettingDisplayName,ValueDisplayName,SkipReason', '82.7,IIS Admin Service (IISADMIN),Disabled,Set by script')
+        $definition = Join-Path $TestDrive 'stop.json'
+        Set-Definition $definition (New-ManualEntry '82.7' 'IIS Admin Service (IISADMIN)' Disabled)
         $runs = @(
             @{ RepoPath = $script:repo } + $script:Cortana
-            @{ RepoPath = $script:repo; Path = $csv; Pack = 'cis-win11-intune-l1'; Severity = 'Medium'; Area = 'System Services' }
+            @{ RepoPath = $script:repo; Path = $definition; Severity = 'Medium' }
         )
         foreach ($run in $runs) {
             # In its own PowerShell, the run pauses after writing the test files; Stop() is what Ctrl+C does.
@@ -450,7 +461,7 @@ Describe 'New-JLMaesterTest' {
         { Test-JLMaesterPack -RepoPath $script:repo -InformationAction SilentlyContinue } | Should -Not -Throw
     }
 
-    It 'writes an always-skipped test with -SkipReason, from a CSV row too, and the pack still passes every check' {
+    It 'writes an always-skipped test with -SkipReason, from a manual entry too, and the pack still passes every check' {
         $skip = @{ RepoPath = $script:repo; Pack = 'cis-win11-intune-l1'; Recommendation = '82.7'; Severity = 'Medium'; SettingDisplayName = 'IIS Admin Service (IISADMIN)'; ValueDisplayName = 'Disabled or Not Installed'; Area = 'System Services'; SkipReason = 'Set by script outside the Intune Settings Catalog' }
         $out = New-JLMaesterTest @skip
         $out.Title | Should -Be 'IIS Admin Service (IISADMIN) is set to Disabled or Not Installed'
@@ -464,12 +475,13 @@ Describe 'New-JLMaesterTest' {
         $md | Should -Match ([regex]::Escape('**Devices** > **Scripts and remediations**'))
         { New-JLMaesterTest @skip -Recommendation 82.8 -SettingDefinitionId x -WhatIf } | Should -Throw '*checks no setting; leave out -SettingDefinitionId*'
         { New-JLMaesterTest @skip -Recommendation 82.8 -ValueDisplayName '' -WhatIf } | Should -Throw '*pass -ValueDisplayName*'
-        Set-Content (Join-Path $script:repo 'skip.csv') ('Recommendation,SettingDisplayName,ValueDisplayName,SkipReason', '82.8,Infrared monitor service (irmon),Disabled or Not Installed,Set by script')
-        (@(New-JLMaesterTest -RepoPath $script:repo -Path (Join-Path $script:repo 'skip.csv') -Pack cis-win11-intune-l1 -Severity Medium -Area 'System Services')).Id | Should -Be 'MP.JL.CISW11INT.L1.002'
+        $definition = Join-Path $script:repo 'skip.json'
+        Set-Definition $definition (New-ManualEntry '82.8' 'Infrared monitor service (irmon)' 'Disabled or Not Installed' @{ severity = 'Medium' })
+        (@(New-JLMaesterTest -RepoPath $script:repo -Path $definition)).Id | Should -Be 'MP.JL.CISW11INT.L1.002'
         { Test-JLMaesterPack -RepoPath $script:repo -InformationAction SilentlyContinue } | Should -Not -Throw
     }
 
-    It 'writes -InvestigateExpected and -InvestigateReason into the test and .md, from a CSV row too, and the pack still passes every check' {
+    It 'writes -InvestigateExpected and -InvestigateReason into the test and .md, from a definition too, and the pack still passes every check' {
         $deny = @{
             RepoPath = $script:repo; Pack = 'cis-win11-intune-l1'; Recommendation = '2.2.17'; Severity = 'Medium'; Platform = 'windows10'
             SettingDefinitionId = 'device_vendor_msft_policy_config_userrights_denyaccessfromnetwork'; Operator = 'contains'; Expected = 'Guests'
@@ -492,11 +504,12 @@ Describe 'New-JLMaesterTest' {
         $plain = @{} + $deny; $plain.Remove('InvestigateExpected')
         { New-JLMaesterTest @plain -Recommendation 2.2.18 -FunctionName Test-JLTwo -WhatIf } | Should -Throw '*goes with -InvestigateExpected*'
 
-        # A CSV cell takes several patterns separated by ';'.
-        $csv = Join-Path $script:repo 'investigate.csv'
-        @([pscustomobject]@{ Recommendation = '2.2.19'; SettingDefinitionId = 'device_vendor_msft_policy_config_userrights_denylocallogon'; Operator = 'contains'; Expected = 'Guests'
-                SettingDisplayName = 'Deny Local Log On'; ValueDisplayName = 'Guests'; InvestigateExpected = 'Enterprise Admins$;Domain Admins$'; InvestigateReason = 'Domain systems only.' }) | Export-Csv $csv -NoTypeInformation
-        $rows = @(New-JLMaesterTest -RepoPath $script:repo -Path $csv -Pack cis-win11-intune-l1 -Severity Medium -Platform windows10 -Area 'User Rights' -WhatIf)
+        $definition = Join-Path $script:repo 'investigate.json'
+        $entry = New-Entry '2.2.19' device_vendor_msft_policy_config_userrights_denylocallogon Guests @{ severity = 'Medium'; name = 'Deny Local Log On'; valueName = 'Guests'; categoryPath = 'User Rights'
+            investigate = @{ patterns = 'Enterprise Admins$', 'Domain Admins$'; reason = 'Domain systems only.' } }
+        $entry.rule.op = 'includes'
+        Set-Definition $definition $entry
+        $rows = @(New-JLMaesterTest -RepoPath $script:repo -Path $definition -WhatIf)
         $rows[0].Ps1 | Should -Match ([regex]::Escape("        [string[]] `$InvestigateExpected = ('Enterprise Admins$', 'Domain Admins$'),"))
     }
 
@@ -515,7 +528,7 @@ Describe 'New-JLMaesterTest' {
         }
     }
 
-    It 'rewrites a test under its own ID with -Replace, alone or from a CSV, keeping its Severity and Description' {
+    It 'rewrites a test under its own ID with -Replace, alone or from a definition, keeping its Severity and Description' {
         $null = New-JLMaesterTest -RepoPath $script:repo @script:Cortana
         $null = New-JLMaesterTest -RepoPath $script:repo @script:Cortana -Recommendation 1.2 -SettingDisplayName 'Setting 1.2' -FunctionName Test-JLSetting12 -Severity Low
         $replace = @{} + $script:Cortana
@@ -534,12 +547,13 @@ Describe 'New-JLMaesterTest' {
         (Get-Content (Join-Path $script:packPath 'tests/frameworks/cis-intune-win11-l1.json') -Raw | ConvertFrom-Json).Requirements.Id | Should -Be '1.1', '1.2'
         { Test-JLMaesterPack -RepoPath $script:repo -InformationAction SilentlyContinue } | Should -Not -Throw
         { New-JLMaesterTest -RepoPath $script:repo @replace -Recommendation 9.9 -Replace -WhatIf } | Should -Throw '*exactly one test of recommendation 9.9*'
-        # From a CSV: the row keeps 002 and its Low severity; a new row takes the next number.
-        $csv = Join-Path $script:repo 'replace.csv'
-        Set-Content $csv ('Recommendation,Replace,Severity,SettingDefinitionId,Expected,Operator,SettingDisplayName,ValueDisplayName,CategoryPath,Area,FunctionName',
-            '1.2,true,,x,x_1,ne,Setting 1.2,Allow,Above Lock,Above Lock,Test-JLSetting12',
-            '1.3,,Medium,y,y_0,,Setting 1.3,Block,Above Lock,Above Lock,')
-        $rows = @(New-JLMaesterTest -RepoPath $script:repo -Path $csv -Pack cis-win11-intune-l1)
+        # From a definition: the replace entry keeps 002 and its Low severity; a new one takes the next number.
+        $definition = Join-Path $script:repo 'replace.json'
+        $first = New-Entry '1.2' x x_1 @{ name = 'Setting 1.2'; valueName = 'Allow'; area = 'Above Lock'; functionName = 'Test-JLSetting12'; replace = $true; severity = $null }
+        $first.rule.op = 'notEquals'
+        $second = New-Entry '1.3' y y_0 @{ severity = 'Medium'; name = 'Setting 1.3'; area = 'Above Lock' }
+        Set-Definition $definition $first, $second
+        $rows = @(New-JLMaesterTest -RepoPath $script:repo -Path $definition)
         $rows.Id | Should -Be 'MP.JL.CISW11INT.L1.002', 'MP.JL.CISW11INT.L1.003'
         $rows[0].Replaces | Should -Be 'Setting 1.2 is set to Block'
         Read-Text (Join-Path $script:packPath 'tests/Test.MP.JL.CISW11INT.L1.002.ps1') | Should -Match "Severity     = 'Low',"
@@ -624,25 +638,32 @@ Describe 'New-JLMaesterTest' {
 Describe 'New-JLMaesterTest -Path' {
     BeforeAll {
         function Get-RepoHash([string] $Repo) { Get-ChildItem $Repo -Recurse -File | ForEach-Object { "$($_.FullName)|$((Get-FileHash $_.FullName).Hash)" } }
-        $script:CsvHeader = 'Recommendation,Severity,SettingDefinitionId,Expected,Operator,SettingDisplayName,ValueDisplayName,CategoryPath,Area,Description'
-        $script:CsvRows = @(
-            '1.1,High,device_vendor_msft_policy_config_abovelock_allowcortanaabovelock,device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_0,,Allow Cortana Above Lock,Block,Above Lock,Above Lock,Cortana should not answer voice requests while the device is locked.'
-            '1.2,High,device_vendor_msft_policy_config_abovelock_allowtoasts,device_vendor_msft_policy_config_abovelock_allowtoasts_0,,Allow Toasts,Block,Above Lock,Above Lock,'
-            '1.3,Medium,some_setting,a_0; a_1,in,Some Setting,Block or Disabled,Above Lock,Above Lock,'
-        )
+        function New-CortanaEntry {
+            $entry = New-Entry '1.1' device_vendor_msft_policy_config_abovelock_allowcortanaabovelock device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_0 @{
+                name = 'Allow Cortana Above Lock'; area = 'Above Lock'; description = 'Cortana should not answer voice requests while the device is locked.' }
+            $entry
+        }
+        function New-ThreeEntry {
+            New-CortanaEntry
+            New-Entry '1.2' device_vendor_msft_policy_config_abovelock_allowtoasts device_vendor_msft_policy_config_abovelock_allowtoasts_0 @{ name = 'Allow Toasts' }
+            $list = New-Entry '1.3' some_setting a_0 @{ severity = 'Medium'; name = 'Some Setting'; valueName = 'Block or Disabled' }
+            $list.rule = @{ op = 'onlyFrom'; values = @('a_0', 'a_1') }
+            $list
+        }
     }
     BeforeEach {
         $script:repo = New-FixtureRepo
         $null = New-FixturePack -Repo $script:repo
         $script:packPath = Join-Path $script:repo 'cis-win11-intune-l1'
-        $script:csv = Join-Path $script:repo 'tests.csv'
+        $script:definition = Join-Path $script:repo 'definitions/cis-win11-intune-l1.json'
     }
 
-    It 'writes a test per row, and the pack passes every check' {
-        Set-Content $script:csv (@($script:CsvHeader) + $script:CsvRows)
-        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1)
+    It 'writes a test per entry, and the pack passes every check' {
+        Set-Definition $script:definition @(New-ThreeEntry)
+        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:definition)
         $out.Id | Should -Be 'MP.JL.CISW11INT.L1.001', 'MP.JL.CISW11INT.L1.002', 'MP.JL.CISW11INT.L1.003'
-        # The first row writes the same file as a single run.
+        $out.Entry | Should -Be 1, 2, 3
+        # The first entry writes the same file as a single run.
         Read-Text (Join-Path $script:packPath 'tests/Test.MP.JL.CISW11INT.L1.001.ps1') | Should -BeExactly $script:CortanaPs1
         Read-Text (Join-Path $script:packPath 'tests/Test.MP.JL.CISW11INT.L1.002.md') | Should -Match ('^' + [regex]::Escape("#### Description`n`nCIS Microsoft Intune for Windows 11 Benchmark, recommendation 1.2 (Level 1)."))
         Read-Text (Join-Path $script:packPath 'tests/Test.MP.JL.CISW11INT.L1.003.ps1') | Should -Match ([regex]::Escape("[string[]] `$Expected = ('a_0', 'a_1'),"))
@@ -651,47 +672,49 @@ Describe 'New-JLMaesterTest -Path' {
         { Test-JLMaesterPack -RepoPath $script:repo -InformationAction SilentlyContinue } | Should -Not -Throw
     }
 
-    It 'numbers the rows on from the tests the pack already has' {
+    It 'numbers the entries on from the tests the pack already has' {
         $null = New-JLMaesterTest -RepoPath $script:repo @script:Cortana
-        Set-Content $script:csv (@($script:CsvHeader) + $script:CsvRows[1] + $script:CsvRows[2])
-        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1 -WhatIf)
+        Set-Definition $script:definition @(New-ThreeEntry | Select-Object -Skip 1)
+        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -WhatIf)
         $out.Id | Should -Be 'MP.JL.CISW11INT.L1.002', 'MP.JL.CISW11INT.L1.003'
     }
 
     It 'returns every draft and writes nothing with -WhatIf' {
-        Set-Content $script:csv (@($script:CsvHeader) + $script:CsvRows)
+        Set-Definition $script:definition @(New-ThreeEntry)
         $before = Get-RepoHash $script:repo
-        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1 -WhatIf)
+        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -WhatIf)
         $out.Count | Should -Be 3
         $out[0].Ps1 + "`n" | Should -BeExactly $script:CortanaPs1
         Get-RepoHash $script:repo | Should -Be $before
     }
 
-    It 'writes nothing when a row fails, and names every failing row' {
-        Set-Content $script:csv (@($script:CsvHeader) + $script:CsvRows[0] + '1.2,,x,x_0,,X,Block,Above Lock,,' + '1.4,Bad,y,y_0,,Y,Block,,,')
+    It 'writes nothing when an entry fails, and names every failing entry' {
+        Set-Definition $script:definition @((New-CortanaEntry), (New-Entry '1.2' x x_0 @{ severity = $null }), (New-Entry '1.4' y y_0 @{ severity = 'Bad' }))
         $before = Get-RepoHash $script:repo
-        { New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1 } | Should -Throw '*2 of 3 row(s)*nothing was written*Row 3 (1.2): missing Severity*Row 4 (1.4):*'
+        { New-JLMaesterTest -RepoPath $script:repo -Path $script:definition } | Should -Throw '*2 of 3 test(s)*nothing was written*Entry 2 (1.2): missing Severity*Entry 3 (1.4):*'
         Get-RepoHash $script:repo | Should -Be $before
     }
 
-    It 'refuses a recommendation that is in two rows, and an unknown column' {
-        Set-Content $script:csv (@($script:CsvHeader) + $script:CsvRows[0] + ($script:CsvRows[1] -replace '^1\.2', '1.1'))
-        { New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1 } | Should -Throw '*recommendation 1.1 is in rows 2 and 3*'
-        Set-Content $script:csv ('Recommendation,Severty', '1.1,High')
-        { New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1 } | Should -Throw '*not New-JLMaesterTest parameters: Severty*'
+    It 'writes nothing for a misspelled field, and refuses two tests with one function name' {
+        Set-Definition $script:definition (New-Entry '1.1' x x_0 @{ severty = 'High' })
+        { New-JLMaesterTest -RepoPath $script:repo -Path $script:definition } | Should -Throw "*Entry 1 (1.1): unknown field 'severty'*"
+        Set-Definition $script:definition @((New-Entry '1.1' x x_0), (New-Entry '1.2' x x_0))
+        { New-JLMaesterTest -RepoPath $script:repo -Path $script:definition } | Should -Throw '*Test-JLX is the function of entries 1 and 2*'
     }
 
-    It 'keeps an Expected with ; whole unless the operator takes several values' {
-        Set-Content $script:csv ($script:CsvHeader, '2.1,High,sam,O:BAG:BAD:(A;;RC;;;BA),,SAM,O:BAG:BAD:(A;;RC;;;BA),Above Lock,Above Lock,', $script:CsvRows[2])
-        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Pack cis-win11-intune-l1 -WhatIf)
-        $out[0].Ps1 | Should -Match ([regex]::Escape("[string[]] `$Expected = 'O:BAG:BAD:(A;;RC;;;BA)',"))
-        $out[1].Ps1 | Should -Match ([regex]::Escape("[string[]] `$Expected = ('a_0', 'a_1'),"))
-    }
-
-    It 'takes Pack from a column and parameters passed with -Path as defaults for every row' {
-        Set-Content $script:csv ('Pack,Recommendation,SettingDefinitionId,Expected,SettingDisplayName,ValueDisplayName,Area', 'cis-win11-intune-l1,1.1,a,a_0,Setting A,Block,Above Lock')
-        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:csv -Severity Low -WhatIf)
+    It 'takes parameters passed with -Path as defaults, and -Pack over the file''s pack' {
+        Set-Definition $script:definition (New-Entry '1.1' a a_0 @{ severity = $null }) -Pack other-pack
+        $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -Pack cis-win11-intune-l1 -Severity Low -WhatIf)
         $out[0].Ps1 | Should -Match "Severity     = 'Low',"
+    }
+
+    It 'lists the entries without a ref, and stops when none has one' {
+        Set-Definition $script:definition @((New-CortanaEntry), (New-Entry $null y y_0))
+        $null = New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -WhatIf -WarningVariable warned -WarningAction SilentlyContinue
+        "$warned" | Should -Match 'Skipped 1 entries without a ref: entry 2 \(Setting y\)'
+        Set-Definition $script:definition (New-Entry $null y y_0)
+        { New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -WarningAction SilentlyContinue } | Should -Throw '*has no entry with a ref*'
+        { New-JLMaesterTest -RepoPath $script:repo -Path (Join-Path $script:repo 'missing.json') } | Should -Throw '*does not exist*'
     }
 }
 
@@ -1075,85 +1098,51 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         { Test-JLMaesterPack -RepoPath $repo -InformationAction SilentlyContinue } | Should -Not -Throw
     }
 
-    It 'writes one test per child of the same parent from a CSV' {
+    It 'builds from an exported definition the same files as -FromPolicy' {
+        $built = New-FixtureRepo
+        $null = New-FixturePack -Repo $built
+        $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $built).Path
+        $json = Get-Content $path -Raw | ConvertFrom-Json
+        $refs = @{ 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock' = '1.1'; smb = '4.4.2'; ur_network = '90.2' }
+        foreach ($r in $json.recommendations) { if ($refs[$r.target.id]) { $r.ref = $refs[$r.target.id]; $r.test.severity = 'High' } }
+        $json | ConvertTo-Json -Depth 20 | Set-Content $path
+        $null = New-JLMaesterTest -RepoPath $built -Path $path -WarningAction SilentlyContinue
+
+        $single = New-FixtureRepo
+        $null = New-FixturePack -Repo $single
+        $common = @{ RepoPath = $single; Pack = 'cis-win11-intune-l1'; Severity = 'High'; FromPolicy = 'W11_D_CISL1_*' }
+        $null = New-JLMaesterTest @common -Recommendation 1.1 -SettingDefinitionId device_vendor_msft_policy_config_abovelock_allowcortanaabovelock
+        $null = New-JLMaesterTest @common -Recommendation 4.4.2 -SettingDefinitionId smb
+        $null = New-JLMaesterTest @common -Recommendation 90.2 -SettingDefinitionId ur_network
+        Get-TestText $built | Should -BeExactly (Get-TestText $single)
+        { Test-JLMaesterPack -RepoPath $built -InformationAction SilentlyContinue } | Should -Not -Throw
+    }
+
+    It 'writes one test per child from two namedByChild entries' {
         $repo = New-FixtureRepo
         $null = New-FixturePack -Repo $repo
-        $csv = Join-Path $repo 'tests.csv'
-        Set-Content $csv ('Recommendation,FromPolicy,SettingDefinitionId,ChildSettingDefinitionId',
-            '4.7.3,W11_D_CISL1_*,rpc,rpc_protocol',
-            '4.7.4,W11_D_CISL1_*,rpc,rpc_auth')
-        $out = @(New-JLMaesterTest -RepoPath $repo -Path $csv -Pack cis-win11-intune-l1 -Severity High)
+        $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo).Path
+        $json = Get-Content $path -Raw | ConvertFrom-Json
+        $rpc = $json.recommendations | Where-Object { $_.target.id -eq 'rpc' } | ConvertTo-Json -Depth 20
+        $entries = foreach ($i in 0, 1) {
+            $entry = $rpc | ConvertFrom-Json
+            $entry.ref = "4.7.$($i + 3)"
+            $entry.test.severity = 'High'
+            $entry.children = @($entry.children[$i])
+            $entry.test | Add-Member -NotePropertyName namedByChild -NotePropertyValue $true
+            $entry
+        }
+        $json.recommendations = @($entries)
+        $json | ConvertTo-Json -Depth 20 | Set-Content $path
+        $out = @(New-JLMaesterTest -RepoPath $repo -Path $path)
         $out.Title | Should -Be 'Configure RPC connection settings: Protocol to use for outgoing RPC connections is set to Enabled: RPC over TCP',
             'Configure RPC connection settings: Use authentication for outgoing RPC connections is set to Enabled: Default'
         $out.Children | Should -Be 'Protocol to use for outgoing RPC connections = RPC over TCP', 'Use authentication for outgoing RPC connections = Default'
+        Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.001.ps1') | Should -Match '^function Test-JLRpcProtocol \{'
         { Test-JLMaesterPack -RepoPath $repo -InformationAction SilentlyContinue } | Should -Not -Throw
     }
 
-    It 'reads children from the policy for a CSV row' {
-        $repo = New-FixtureRepo
-        $null = New-FixturePack -Repo $repo
-        $csv = Join-Path $repo 'tests.csv'
-        Set-Content $csv ('Recommendation,Severity,FromPolicy,SettingDisplayName,ValueDisplayName', '4.4.2,High,W11_D_CISL1_*,Configure SMB v1 client driver,Enabled')
-        $out = @(New-JLMaesterTest -RepoPath $repo -Path $csv -Pack cis-win11-intune-l1)
-        $out[0].Title | Should -Be 'Configure SMB v1 client driver is set to Enabled: Disable driver (recommended)'
-        # No Area column: it comes from the setting's category in the tenant.
-        $out[0].Area | Should -Be 'Personalization'
-        Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.001.ps1') | Should -Match ([regex]::Escape("Area         = 'Personalization',"))
-        $out[0].Children | Should -Be 'Configure MrxSmb10 driver = Disable driver (recommended)'
-        Test-Path (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.001.ps1') | Should -BeTrue
-    }
-
-    It 'writes a CSV of the policies, which New-JLMaesterTest -Path takes once the Recommendations are filled in' {
-        $repo = New-FixtureRepo
-        $null = New-FixturePack -Repo $repo
-        $csv = Join-Path $repo 'export.csv'
-        $result = Export-JLMaesterTestCsv -PolicyName 'W11_D_CISL1_*' -Path $csv -RepoPath $repo
-        $result.Rows | Should -Be 9
-        $rows = @(Import-Csv $csv)
-        $rows[0].PSObject.Properties.Name | Should -Be 'Recommendation', 'Severity', 'FromPolicy', 'Source', 'ODataType', 'Property', 'CategoryPath', 'SettingDefinitionId', 'SettingDisplayName', 'Operator', 'Expected', 'ValueDisplayName', 'NoChildren',
-        'ChildSettingDefinitionId', 'ChildDisplayName', 'ChildOperator', 'ChildExpected', 'ChildValueDisplayName'
-        $key = { param($r) "$($r.SettingDefinitionId)|$($r.ChildSettingDefinitionId)" }
-        @($rows | ForEach-Object { & $key $_ }) | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock|', 'smb|', 'smb|smb_driver',
-        'rpc|', 'rpc|rpc_protocol', 'rpc|rpc_auth', 'dev|', 'dev|dev_list', 'ur_network|'
-        $row = { param($k) $rows | Where-Object { (& $key $_) -eq $k } }
-        $above = & $row 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock|'
-        $above.Expected | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_0'
-        $above.ValueDisplayName | Should -Be 'Block'
-        $above.FromPolicy | Should -Be 'W11_D_CISL1_*'
-        $above.Recommendation | Should -BeNullOrEmpty
-        # A setting with children: the setting alone, and one row per child with its name and value.
-        (& $row 'smb|').NoChildren | Should -Be 'true'
-        (& $row 'smb|smb_driver').ChildDisplayName | Should -Be 'Configure MrxSmb10 driver'
-        (& $row 'smb|smb_driver').ChildValueDisplayName | Should -Be 'Disable driver (recommended)'
-        (& $row 'rpc|rpc_protocol').ChildDisplayName | Should -Be 'Protocol to use for outgoing RPC connections'
-        # Lists: in, every value.
-        (& $row 'dev|dev_list').ChildExpected | Should -Be '{class-a}|{class-b}'
-        (& $row 'dev|dev_list').ChildOperator | Should -Be 'in'
-        (& $row 'ur_network|').Expected | Should -Be '*S-1-5-32-544;*S-1-5-32-555'
-        (& $row 'ur_network|').Operator | Should -Be 'in'
-        (& $row 'ur_network|').SettingDisplayName | Should -Be 'Access From Network'
-
-        # Fill in three Recommendations; the other rows are skipped and listed.
-        (& $row 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock|').Recommendation = '1.1'
-        (& $row 'ur_network|').Recommendation = '90.2'
-        (& $row 'dev|dev_list').Recommendation = '4.10.9.1.3'
-        $rows | Export-Csv $csv -NoTypeInformation
-        $out = @(New-JLMaesterTest -RepoPath $repo -Path $csv -Pack cis-win11-intune-l1 -Severity High -WarningVariable warned -WarningAction SilentlyContinue)
-        $out.Title | Should -Be 'Allow Cortana Above Lock is set to Block',
-        'Prevent installation of devices using drivers that match these device setup classes: Prevented Classes is set to Enabled: {class-a}, {class-b}',
-        'Access From Network is set to *S-1-5-32-544, *S-1-5-32-555'
-        "$warned" | Should -Match 'Skipped 6 row\(s\) without a Recommendation: row 3 \(Configure SMB v1 client driver\);'
-        { Test-JLMaesterPack -RepoPath $repo -InformationAction SilentlyContinue } | Should -Not -Throw
-
-        # With -Pack, the settings the pack tests are left out (dev has one child, which its test names).
-        $null = Export-JLMaesterTestCsv -PolicyName 'W11_D_CISL1_*' -Path $csv -RepoPath $repo -Pack cis-win11-intune-l1
-        @(Import-Csv $csv | ForEach-Object { & $key $_ }) | Should -Be 'smb|', 'smb|smb_driver', 'rpc|', 'rpc|rpc_protocol', 'rpc|rpc_auth'
-
-        Set-Content $csv ('Recommendation,SettingDefinitionId', ',a')
-        { New-JLMaesterTest -RepoPath $repo -Path $csv -Pack cis-win11-intune-l1 -Severity High -WarningAction SilentlyContinue } | Should -Throw '*has no row with a Recommendation*'
-    }
-
-    It 'checks several settings in one test, from the policy or a CSV row, and the pack still passes every check' {
+    It 'checks several settings in one test, from the policy or a definition, and the pack still passes every check' {
         $repo = New-FixtureRepo
         $null = New-FixturePack -Repo $repo
         $timers = 'mcx_desktop_display sleep timer', 'mcx_battery_display sleep timer'
@@ -1171,19 +1160,33 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $out.Markdown | Should -Match ([regex]::Escape('2. Add **Energy Saver** > **Desktop Power** > **Display Sleep Timer** and **Energy Saver** > **Laptop Battery Power** > **Display Sleep Timer** and set each to'))
         $out.Markdown | Should -Match 'policies for macOS set each of'
 
-        # A choice setting: the label picks each setting's own option id, from a CSV row (ids separated by ';').
-        $csv = Join-Path $repo 'mac.csv'
-        Set-Content $csv ('Recommendation,Severity,FromPolicy,SettingDefinitionId,ValueDisplayName', '2.11.1.3,Medium,MAC_D_CISL1_*,mcx_desktop_wake on lan;mcx_battery_wake on lan,False')
-        $wake = @(New-JLMaesterTest -RepoPath $repo -Path $csv -Pack cis-win11-intune-l1)
-        $wake.Title | Should -Be 'Wake on LAN is set to False'
-        $ps1 = Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.002.ps1')
-        $ps1 | Should -Match ([regex]::Escape("[string[]] `$Expected = ('mcx_desktop_wake on lan_0', 'mcx_battery_wake on lan_0'),"))
+        # A choice setting: the label picks each setting's own option id.
+        $null = New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 2.11.1.3 -Severity Medium -FromPolicy 'MAC_D_CISL1_*' -SettingDefinitionId 'mcx_desktop_wake on lan', 'mcx_battery_wake on lan' -ValueDisplayName False
+        Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.002.ps1') | Should -Match ([regex]::Escape("[string[]] `$Expected = ('mcx_desktop_wake on lan_0', 'mcx_battery_wake on lan_0'),"))
         { Test-JLMaesterPack -RepoPath $repo -InformationAction SilentlyContinue } | Should -Not -Throw
 
-        # Export -Pack leaves out the settings the tests check.
-        $export = Join-Path $repo 'export.csv'
-        $null = Export-JLMaesterTestCsv -PolicyName 'MAC_D_CISL1_*' -Path $export -RepoPath $repo -Pack cis-win11-intune-l1
-        @(Import-Csv $export) | Should -BeNullOrEmpty
+        # The same two tests from a definition, where the settings of each share a ref.
+        $built = New-FixtureRepo
+        $null = New-FixturePack -Repo $built
+        $path = (Export-JLMaesterTestDefinition -PolicyName 'MAC_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-macos-l1 -RepoPath $built).Path
+        $json = Get-Content $path -Raw | ConvertFrom-Json
+        foreach ($r in $json.recommendations) {
+            $r.test.severity = 'Medium'
+            if ($r.target.id -like '*display sleep timer') {
+                $r.ref = '2.11.1.1'
+                $r.rule = [pscustomobject]@{ op = 'matches'; value = '^([1-9]|10)$' }
+                $r.test.valueName = '10 or less, but not 0'
+            } else { $r.ref = '2.11.1.3' }
+        }
+        # Timers first, as the single runs were numbered.
+        $json.recommendations = @($json.recommendations | Sort-Object ref -Stable)
+        $json | ConvertTo-Json -Depth 20 | Set-Content $path
+        $null = New-JLMaesterTest -RepoPath $built -Path $path
+        Get-TestText $built | Should -BeExactly (Get-TestText $repo)
+
+        # Export leaves out the settings the tests check.
+        $null = Export-JLMaesterTestDefinition -PolicyName 'MAC_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-macos-l1 -RepoPath $repo
+        @((Get-Content (Join-Path $repo 'definitions/cis-win11-intune-l1.json') -Raw | ConvertFrom-Json).recommendations).Count | Should -Be 0
 
         { New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 9.9 -Severity Medium -SettingDefinitionId $timers -Expected 1 -SettingDisplayName T -ValueDisplayName 1 -CategoryPath C -WhatIf } | Should -Throw '*need -FromPolicy*'
         { New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 9.9 -Severity Medium -FromPolicy 'MAC_D_CISL1_*' -SettingDefinitionId $timers -Expected 1, 2, 3 -ValueDisplayName 1 -WhatIf } | Should -Throw '*one value for all of them, or one per setting*'
@@ -1191,59 +1194,43 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         { New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 9.9 -Severity Medium -FromPolicy 'MAC_D_CISL1_*' -SettingDefinitionId 'mcx_desktop_display sleep timer', nope -WhatIf } | Should -Throw "*sets 'nope'*"
     }
 
-    It 'writes a CSV of configuration profiles and compliance policies, and leaves out what is not configured' {
+    It 'builds tests of configuration profiles and compliance policies from a definition' {
         $repo = New-FixtureRepo
         $null = New-FixturePack -Repo $repo
-        $csv = Join-Path $repo 'ios.csv'
-        $null = Export-JLMaesterTestCsv -PolicyName 'IOS_D_CISL1_*' -Path $csv -RepoPath $repo -WarningVariable warned -WarningAction SilentlyContinue
-        $rows = @(Import-Csv $csv)
-        $rows.Property | Should -Be 'iCloudBlockBackup', 'passcodeMinimumLength', 'passcodeMinutesOfInactivityBeforeLock', 'passcodeRequiredType', 'emailInDomainSuffixes',
-        'mediaContentRatingAustralia.movieRating', 'lockScreenFootnote', 'securityBlockJailbrokenDevices', 'osMinimumVersion',
-        'scheduledActionsForRule.scheduledActionConfigurations[actionType=block].gracePeriodHours', 'scheduledActionsForRule.scheduledActionConfigurations[actionType=notification].gracePeriodHours'
+        $path = Join-Path $repo 'ios.json'
+        $common = @{ PolicyName = 'IOS_D_CISL1_*'; Pack = 'cis-win11-intune-l1'; BaselineId = 'cis-ios-l1'; RepoPath = $repo; Path = $path; WarningAction = 'SilentlyContinue' }
+        $null = Export-JLMaesterTestDefinition @common -WarningVariable warned
         "$warned" | Should -Match 'IOS_D_CISL1_Restrictions: left out appsVisibilityList'
-        $row = { param($Property) $rows | Where-Object Property -EQ $Property }
-        $backup = & $row iCloudBlockBackup
-        $backup.Source | Should -Be 'deviceConfiguration'
-        $backup.ODataType | Should -Be '#microsoft.graph.iosGeneralDeviceConfiguration'
-        $backup.CategoryPath | Should -Be 'Device Restrictions'
-        $backup.SettingDisplayName | Should -Be 'iCloudBlockBackup'
-        $backup.Expected | Should -Be 'true'
-        $backup.ValueDisplayName | Should -Be 'Yes'
-        $backup.FromPolicy | Should -BeNullOrEmpty
-        (& $row passcodeMinutesOfInactivityBeforeLock).Expected | Should -Be '0'
-        (& $row emailInDomainSuffixes).Expected | Should -Be 'contoso.com;fabrikam.com'
-        (& $row emailInDomainSuffixes).Operator | Should -Be 'in'
-        (& $row lockScreenFootnote).CategoryPath | Should -Be 'Device Features'
-        (& $row securityBlockJailbrokenDevices).Source | Should -Be 'compliance'
-        (& $row securityBlockJailbrokenDevices).CategoryPath | Should -Be 'Compliance'
-        (& $row 'scheduledActionsForRule.scheduledActionConfigurations[actionType=notification].gracePeriodHours').Expected | Should -Be '72'
+        $json = Get-Content $path -Raw | ConvertFrom-Json
+        $row = { param($Property) $json.recommendations | Where-Object { $_.target.property -eq $Property } }
 
-        # Fill in the rows: the benchmark's name and the section; the rest stays as exported.
-        $backup.Recommendation = '3.3.9'
-        $backup.SettingDisplayName = 'Block iCloud backup'
-        $backup.CategoryPath = 'Device Restrictions > Cloud and Storage'
+        # Fill in the entries: the benchmark's name and the section; the rest stays as exported.
+        $backup = & $row iCloudBlockBackup
+        $backup.ref = '3.3.9'
+        $backup.test.name = 'Block iCloud backup'
+        $backup.test.categoryPath = 'Device Restrictions > Cloud and Storage'
         $jail = & $row securityBlockJailbrokenDevices
-        $jail.Recommendation = '4.1'
-        $jail.SettingDisplayName = 'Jailbroken devices'
-        $jail.ValueDisplayName = 'Block'
-        (& $row 'mediaContentRatingAustralia.movieRating').Recommendation = '9.3'
+        $jail.ref = '4.1'
+        $jail.test.name = 'Jailbroken devices'
+        $jail.test.valueName = 'Block'
+        (& $row 'mediaContentRatingAustralia.movieRating').ref = '9.3'
         $action = & $row 'scheduledActionsForRule.scheduledActionConfigurations[actionType=block].gracePeriodHours'
-        $action.Recommendation = '4.3'
-        $action.SettingDisplayName = 'Mark device noncompliant'
-        $action.ValueDisplayName = 'Immediately'
-        $action.CategoryPath = 'Compliance > Actions for noncompliance'
-        $rows | Export-Csv $csv -NoTypeInformation
-        $out = @(New-JLMaesterTest -RepoPath $repo -Path $csv -Pack cis-win11-intune-l1 -Severity High -WarningAction SilentlyContinue)
+        $action.ref = '4.3'
+        $action.test.name = 'Mark device noncompliant'
+        $action.test.valueName = 'Immediately'
+        $action.test.categoryPath = 'Compliance > Actions for noncompliance'
+        $json | ConvertTo-Json -Depth 20 | Set-Content $path
+        $out = @(New-JLMaesterTest -RepoPath $repo -Path $path -Severity High -WarningAction SilentlyContinue)
         $out.Title | Should -Be 'Block iCloud backup is set to Yes', 'mediaContentRatingAustralia.movieRating is set to mature', 'Jailbroken devices is set to Block', 'Mark device noncompliant is set to Immediately'
         $out.Area | Should -Be 'Cloud and Storage', 'Device Restrictions', 'Compliance', 'Actions for noncompliance'
         { Test-JLMaesterPack -RepoPath $repo -InformationAction SilentlyContinue } | Should -Not -Throw
 
-        # With -Pack, the tested properties are left out; the other rows stay.
-        $null = Export-JLMaesterTestCsv -PolicyName 'IOS_D_CISL1_*' -Path $csv -RepoPath $repo -Pack cis-win11-intune-l1 -WarningAction SilentlyContinue
-        @(Import-Csv $csv).Property | Should -Be 'passcodeMinimumLength', 'passcodeMinutesOfInactivityBeforeLock', 'passcodeRequiredType', 'emailInDomainSuffixes', 'lockScreenFootnote', 'osMinimumVersion',
+        # The tested properties are left out; the others stay.
+        $null = Export-JLMaesterTestDefinition @common -Force
+        (Get-Content $path -Raw | ConvertFrom-Json).recommendations.target.property | Should -Be 'passcodeMinimumLength', 'passcodeMinutesOfInactivityBeforeLock', 'passcodeRequiredType', 'emailInDomainSuffixes', 'lockScreenFootnote', 'osMinimumVersion',
         'scheduledActionsForRule.scheduledActionConfigurations[actionType=notification].gracePeriodHours'
 
-        { Export-JLMaesterTestCsv -PolicyName 'Nothing*' -Path $csv -RepoPath $repo } | Should -Throw "*named like 'Nothing*'*"
+        { Export-JLMaesterTestDefinition -PolicyName 'Nothing*' -Pack cis-win11-intune-l1 -BaselineId x -RepoPath $repo } | Should -Throw "*named like 'Nothing*'*"
     }
 
     It 'writes a test of a tenant setting' {
@@ -1370,31 +1357,6 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $null = New-FixturePack -Repo $repo
         $null = Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo -WhatIf
         Test-Path (Join-Path $repo 'definitions') | Should -BeFalse
-    }
-}
-
-Describe 'Graph reads of a New-JLMaesterTest -Path run' {
-    BeforeAll {
-        Mock Invoke-MgGraphRequest -ModuleName JLMaesterTools { [pscustomobject]@{ value = @('a', 'b') } }
-    }
-    AfterEach { & (Get-Module JLMaesterTools) { $script:JLGraphCache = $null } }
-
-    It 'reads a URI once while the cache is on, and every time while it is off' {
-        $read = & (Get-Module JLMaesterTools) {
-            $script:JLGraphCache = @{}
-            Invoke-JLGraphGet -Uri 'beta/x'
-            Invoke-JLGraphGet -Uri 'beta/x'
-        }
-        $read | Should -Be 'a', 'b', 'a', 'b'
-        Should -Invoke Invoke-MgGraphRequest -ModuleName JLMaesterTools -Times 1 -Exactly -Scope It
-        $null = & (Get-Module JLMaesterTools) { $script:JLGraphCache = $null; Invoke-JLGraphGet -Uri 'beta/x'; Invoke-JLGraphGet -Uri 'beta/x' }
-        Should -Invoke Invoke-MgGraphRequest -ModuleName JLMaesterTools -Times 3 -Exactly -Scope It
-    }
-
-    It 'turns the cache off when the run ends, also when it fails' {
-        $repo = New-FixtureRepo
-        { New-JLMaesterTest -RepoPath $repo -Path (Join-Path $repo 'missing.csv') } | Should -Throw '*does not exist*'
-        & (Get-Module JLMaesterTools) { $null -eq $script:JLGraphCache } | Should -BeTrue
     }
 }
 

@@ -78,18 +78,18 @@ function ConvertFrom-JLDefinition {
         $problem = $null
         $isCatalogSetting = $false
         try {
-            & $checkFields $recommendation 'recommendation'
+            # The ref is read first, so every error after it can name the recommendation.
             $target = $recommendation['target']
             $test = $recommendation['test']
-            & $checkFields $target 'target'
-            & $checkFields $test 'test'
-            if ($null -eq $target) { throw 'there is no target' }
             $type = [string]$target['type']
-
             $ref = $recommendation['ref']
             if ($null -eq $ref -and $type -ceq 'manual') { $ref = $target['ref'] }
             # JSON reads 1.10 as the number 1.1, so a number is refused rather than guessed at.
             if ($null -ne $ref -and $ref -isnot [string]) { throw "ref must be text, such as `"1.10`", not the number $ref" }
+            & $checkFields $recommendation 'recommendation'
+            & $checkFields $target 'target'
+            & $checkFields $test 'test'
+            if ($null -eq $target) { throw 'there is no target' }
 
             foreach ($field in $testFields.Keys) {
                 if ($null -ne $test -and $null -ne $test[$field] -and [string]$test[$field] -ne '') { $params[$testFields[$field]] = [string]$test[$field] }
