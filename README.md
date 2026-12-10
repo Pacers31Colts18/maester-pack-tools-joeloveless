@@ -139,8 +139,20 @@ copy the entry for each one, keep that child and set `test.namedByChild`: the ti
 
 **Several settings, one recommendation**, such as macOS Energy Saver's Display Sleep Timer under Desktop Power, Laptop
 Battery Power and Laptop Power: give the entries the same `ref`. They become one test, which passes only when each
-setting passes on its own. Their `rule.op`, `valueName`, `severity` and other `test` fields must match. This works for
-settings catalog settings without children.
+setting passes on its own. Their `rule.op`, `valueName`, `severity` and other `test` fields must match, except
+`cspUrl`, where the first entry's link is used. This works for settings catalog settings without children, and each
+entry needs its own `target.id` and a value.
+
+**Recommendations no policy can show**, such as a service a script disables, use a `manual` target and become
+always-skipped tests. The test takes its name from `target.name`, its value from `rule.value` and its Area from
+`test.area`, or else `target.category`; `test.name` and `test.valueName` are not read.
+
+```json
+{ "ref": "82.7",
+  "target": { "type": "manual", "category": "System Services", "name": "IIS Admin Service (IISADMIN)" },
+  "rule": { "op": "equals", "value": "Disabled" },
+  "test": { "severity": "Medium", "skipReason": "Set by script" } }
+```
 
 **Profiles and compliance policies** have no setting names: replace `test.name`, which is the Graph property, with the
 benchmark's name, and add the section to `categoryPath` (`Device Restrictions > Cloud and Storage`), which makes it the
@@ -175,6 +187,20 @@ A recommendation no Intune policy setting can show, such as a service a script d
 `-SkipReason '<why>'` with `-SettingDisplayName`, `-ValueDisplayName` and `-Area`, and no setting. It keeps its number,
 Control and title, so the report lists it as skipped with that reason; in a definition, a `manual` target with
 `test.skipReason`.
+
+## Known limitations of definitions
+
+- Review `-WhatIf` before writing: two unrelated entries given the same `ref` by mistake become one test when their
+  other fields match.
+- A missing block, such as no `target` or a child without `rule`, stops the run with an unclear error
+  (`Cannot index into a null array`).
+- A `|` inside one value of a list is read as two values.
+- A rule of `onlyFrom`, `notOneOf` or `includes` with both `value` and `values` uses `values`.
+- `mixed: true`, as EndpointBaseline writes it when its source files disagree, is ignored.
+- A field written twice in one object takes the last value.
+- `severity` is written into the test as typed, so use `High`, not `high`.
+- `Export-JLMaesterTestDefinition -WhatIf` over an existing file also needs `-Force`.
+- On PowerShell 7.4, a value that looks like a date and time is refused; 7.5 and later keep it as written.
 
 ## Develop
 
