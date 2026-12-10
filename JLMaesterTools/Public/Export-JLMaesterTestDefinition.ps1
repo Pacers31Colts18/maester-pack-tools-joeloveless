@@ -201,7 +201,7 @@ function Export-JLMaesterTestDefinition {
                     $child = $group.Group[0]
                     $merged = [pscustomobject]@{ Value = @($group.Group | ForEach-Object { $_.Value }); Options = $child.Options }
                     $childValue = & $valueOf $merged
-                    [ordered]@{ id = $group.Name; rule = & $ruleOf $childValue.Values; name = & $bare $child.DisplayName; valueName = $childValue.Labels -join ', ' }
+                    [ordered]@{ id = $group.Name; rule = & $ruleOf $childValue.Values; name = $(if ($child.DisplayName) { & $bare $child.DisplayName } else { $group.Name }); valueName = $childValue.Labels -join ', ' }
                 })
             $value = & $valueOf $setting
             $untested = @($children | Where-Object { -not $childTested.ContainsKey($_.id) })

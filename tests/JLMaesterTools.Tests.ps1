@@ -245,12 +245,29 @@ Describe 'ConvertFrom-JLDefinition' {
         @{ Name = 'a group that disagrees'; Want = '*entries 1 and 2 differ in severity*'; Edit = { param($a, $b) $b.ref = $a.ref; $b.test.severity = 'Low' } }
         @{ Name = 'an exactly rule'; Want = '*has no pack operator*'; Edit = { param($a, $b) $a.rule = @{ op = 'exactly'; values = @('x') } } }
         @{ Name = 'several values for equals'; Want = '*takes one value*'; Edit = { param($a, $b) $a.rule = @{ op = 'equals'; values = @('x', 'y') } } }
-        @{ Name = 'a ref shared with a child entry'; Want = '*is in entries 1 and 2*'; Edit = { param($a, $b) $b.ref = $a.ref; $b.children = @(@{ id = 'c'; rule = @{ op = 'equals'; value = '1' } }) } }
+        @{ Name = 'a ref shared with a child entry'; Want = '*is in entries 1 and 2*'; Edit = { param($a, $b) $b.ref = $a.ref; $b.children = @(@{ id = 'c'; rule = @{ op = 'equals'; value = '1' }; name = 'C'; valueName = 'One' }) } }
+        @{ Name = 'replace written as text'; Want = '*test.replace must be true or false*'; Edit = { param($a, $b) $a.test.replace = 'false' } }
+        @{ Name = 'namedByChild written as text'; Want = '*test.namedByChild must be true or false*'; Edit = { param($a, $b) $a.test.namedByChild = 'false' } }
+        @{ Name = 'a list in rule.value'; Want = "*rule.value must be one text, number or true/false*"; Edit = { param($a, $b) $a.rule.value = @('x', 'y') } }
+        @{ Name = 'an object in rule.value'; Want = "*rule.value must be one text, number or true/false*"; Edit = { param($a, $b) $a.rule.value = @{ x = 1 } } }
+        @{ Name = 'a null in rule.values'; Want = "*rule.values must be one text, number or true/false*"; Edit = { param($a, $b) $a.rule = @{ op = 'onlyFrom'; values = @('x', $null) } } }
+        @{ Name = 'a list in a test field'; Want = "*test.description must be one text, number or true/false*"; Edit = { param($a, $b) $a.test.description = @('one', 'two') } }
+        @{ Name = 'a grouped entry with no value'; Want = '*entry 2 has no rule value*'; Edit = { param($a, $b) $b.ref = $a.ref; $b.rule = @{ op = 'equals' } } }
+        @{ Name = 'a copied entry with the same target'; Want = '*entries 1 and 2 repeat target x*'; Edit = { param($a, $b) $b.ref = $a.ref; $b.target.id = 'x' } }
+        @{ Name = 'a child without a name'; Want = '*child c needs a name*'; Edit = { param($a, $b) $a.children = @(@{ id = 'c'; rule = @{ op = 'equals'; value = '1' }; valueName = 'One' }) } }
+        @{ Name = 'a child without a valueName'; Want = '*child c needs a valueName*'; Edit = { param($a, $b) $a.children = @(@{ id = 'c'; rule = @{ op = 'equals'; value = '1' }; name = 'C' }) } }
     ) {
         $a = New-Entry '1.1' x x_0
         $b = New-Entry '1.2' y y_0
         & $Edit $a $b
         (Read-Definition @($a, $b)).Entries.Error -join '; ' | Should -BeLike $Want
+    }
+
+    It 'keeps text that looks like a date and time as written' {
+        $entry = New-Entry '1.1' x '2025-06-01T08:00:00' @{ description = '2025-06-01T08:00:00Z' }
+        $params = (Read-Definition $entry).Entries[0].Params
+        $params.Expected | Should -BeExactly '2025-06-01T08:00:00'
+        $params.Description | Should -BeExactly '2025-06-01T08:00:00Z'
     }
 
     It 'stops on a missing file, bad JSON or another schemaVersion' {
@@ -706,6 +723,12 @@ Describe 'New-JLMaesterTest -Path' {
         Set-Definition $script:definition (New-Entry '1.1' a a_0 @{ severity = $null }) -Pack other-pack
         $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -Pack cis-win11-intune-l1 -Severity Low -WhatIf)
         $out[0].Ps1 | Should -Match "Severity     = 'Low',"
+    }
+
+    It 'refuses -FromPolicy and -NoChildren with -Path, which would read the tenant' {
+        Set-Definition $script:definition (New-CortanaEntry)
+        { New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -FromPolicy 'W11*' -WhatIf } | Should -Throw '*leave out -FromPolicy*'
+        { New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -NoChildren -WhatIf } | Should -Throw '*leave out -NoChildren*'
     }
 
     It 'lists the entries without a ref, and stops when none has one' {

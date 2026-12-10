@@ -17,7 +17,10 @@ function ConvertFrom-JLDefinition {
 
     $ErrorActionPreference = 'Stop'
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "$Path does not exist." }
-    try { $definition = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable -Depth 30 }
+    $json = @{ AsHashtable = $true; Depth = 30 }
+    # Keeps text that looks like a date and time as text. PowerShell 7.4 has no such switch; there it is refused below.
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $json.DateKind = 'String' }
+    try { $definition = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json @json }
     catch { throw "$Path is not valid JSON: $($_.Exception.Message)" }
     if ($definition['schemaVersion'] -ne 1) { throw "$Path has schemaVersion '$($definition['schemaVersion'])'; this module reads schemaVersion 1." }
     if ($definition['recommendations'] -isnot [System.Collections.IList]) { throw "$Path has no recommendations list." }
@@ -49,8 +52,11 @@ function ConvertFrom-JLDefinition {
         foreach ($key in $Object.Keys) { if ($key -cnotin $allowed[$Kind]) { throw "unknown field '$key' in $Kind" } }
     }
     # A value as New-JLMaesterTest takes it: booleans lowercase and numbers without the machine's culture.
+    # Anything else, such as a list or an object, would be written into the test as its type's name.
     $asText = {
-        param($Value)
+        param($Value, $Field)
+        if ($Value -is [datetime]) { throw "$Field looks like a date and time, which PowerShell 7.4 changes; use PowerShell 7.5 or later" }
+        if ($Value -isnot [string] -and $Value -isnot [ValueType]) { throw "$Field must be one text, number or true/false" }
         if ($Value -is [bool]) { if ($Value) { 'true' } else { 'false' } }
         else { [System.Convert]::ToString($Value, [cultureinfo]::InvariantCulture) }
     }
@@ -63,8 +69,8 @@ function ConvertFrom-JLDefinition {
         if ($op -ne 'exists') {
             if ($null -ne $Rule['values']) {
                 if ($op -cnotin $listOps) { throw "rule op '$op' takes one value, in 'value'" }
-                $values = @($Rule['values'] | ForEach-Object { & $asText $_ })
-            } elseif ($null -ne $Rule['value']) { $values = @(& $asText $Rule['value']) }
+                $values = @(foreach ($value in $Rule['values']) { & $asText $value 'rule.values' })
+            } elseif ($null -ne $Rule['value']) { $values = @(& $asText $Rule['value'] 'rule.value') }
         }
         [pscustomobject]@{ Operator = $operators[$op]; Values = $values }
     }
@@ -92,15 +98,21 @@ function ConvertFrom-JLDefinition {
             if ($null -eq $target) { throw 'there is no target' }
 
             foreach ($field in $testFields.Keys) {
-                if ($null -ne $test -and $null -ne $test[$field] -and [string]$test[$field] -ne '') { $params[$testFields[$field]] = [string]$test[$field] }
+                if ($null -eq $test -or $null -eq $test[$field]) { continue }
+                $text = [string](& $asText $test[$field] "test.$field")
+                if ($text -ne '') { $params[$testFields[$field]] = $text }
             }
             if ($null -ne $test -and $null -ne $test['investigate']) {
                 & $checkFields $test['investigate'] 'investigate'
                 $params.InvestigateExpected = [string[]]@($test['investigate']['patterns'])
                 $params.InvestigateReason = [string]$test['investigate']['reason']
             }
-            if ($null -ne $test -and $test['namedByChild']) { $params.NamedByChild = [switch]$true }
-            if ($null -ne $test -and $test['replace']) { $params.Replace = [switch]$true }
+            foreach ($flag in @{ namedByChild = 'NamedByChild'; replace = 'Replace' }.GetEnumerator()) {
+                if ($null -eq $test -or $null -eq $test[$flag.Key]) { continue }
+                # The text "false" would count as true.
+                if ($test[$flag.Key] -isnot [bool]) { throw "test.$($flag.Key) must be true or false, without quotes" }
+                if ($test[$flag.Key]) { $params[$flag.Value] = [switch]$true }
+            }
 
             switch -CaseSensitive ($type) {
                 'settingsCatalog' { $params.SettingDefinitionId = [string[]]@([string]$target['id']) }
@@ -117,7 +129,7 @@ function ConvertFrom-JLDefinition {
                 'manual' {
                     if (-not $params.SkipReason) { throw 'a manual target needs test.skipReason' }
                     $params.SettingDisplayName = [string]$target['name']
-                    $params.ValueDisplayName = [string]$recommendation['rule']['value']
+                    $params.ValueDisplayName = [string](& $asText $recommendation['rule']['value'] 'rule.value')
                     if (-not $params.Area) { $params.Area = [string]$target['category'] }
                 }
                 default { throw "target type '$type' is not known" }
@@ -134,6 +146,9 @@ function ConvertFrom-JLDefinition {
                 $read = @(foreach ($child in $children) {
                         & $checkFields $child 'child'
                         $childRule = & $readRule $child['rule']
+                        # There is no policy to fill these from, and the title and .md would be left with gaps.
+                        if (-not $child['name']) { throw "child $($child['id']) needs a name" }
+                        if (-not $child['valueName'] -and $childRule.Operator -ne 'exists') { throw "child $($child['id']) needs a valueName" }
                         [pscustomobject]@{ Id = [string]$child['id']; Operator = $childRule.Operator; Expected = $childRule.Values -join '|'; Name = [string]$child['name']; ValueName = [string]$child['valueName'] }
                     })
                 $params.ChildSettingDefinitionId = [string[]]@($read.Id)
@@ -171,7 +186,11 @@ function ConvertFrom-JLDefinition {
         if ($group.Count -gt 1 -and -not $problem) {
             $numbers = @($group.Entry)
             $list = "$($numbers[0..($numbers.Count - 2)] -join ', ') and $($numbers[-1])"
+            $repeated = @($group | Group-Object { "$($_.Params.SettingDefinitionId)" } | Where-Object Count -GT 1)
+            $empty = @($group | Where-Object { $_.Params.Operator -ne 'exists' -and -not @($_.Params.Expected | Where-Object { $_ }).Count })
             if (@($group | Where-Object { -not $_.IsCatalogSetting }).Count) { $problem = "ref $($first.Ref) is in entries $list; only settings catalog settings without children can share one test" }
+            elseif ($repeated.Count) { $problem = "entries $list repeat target $($repeated[0].Name); each entry of a shared ref checks its own setting" }
+            elseif ($empty.Count) { $problem = "entry $($empty[0].Entry) has no rule value" }
             else {
                 $names = @($group | ForEach-Object { $_.Params.Keys } | Select-Object -Unique | Where-Object { $_ -notin $perSetting })
                 foreach ($name in $names) {

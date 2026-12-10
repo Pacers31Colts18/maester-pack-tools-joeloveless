@@ -116,7 +116,8 @@ pack that already has tests, what they check is left out. It never replaces a fi
 | `children` | Child settings checked in the same policy, each with `id`, `rule`, `name`, `valueName`. Exactly these are checked |
 | `test` | `severity`, `description`, `name`, `valueName`, `categoryPath`, `platform`, and when needed `title`, `functionName`, `area`, `feature`, `product`, `level`, `remediation`, `cspUrl`, `cspTitle`, `investigate` (`patterns`, `reason`), `namedByChild`, `replace`, `skipReason` |
 
-Field names are case-sensitive, and an unknown one stops the run.
+Field names are case-sensitive, and an unknown one in a recommendation stops the run. `replace` and `namedByChild` are
+`true` or `false` without quotes, and every child needs a `name` and a `valueName`.
 
 | Rule `op` | Test operator |
 | --- | --- |

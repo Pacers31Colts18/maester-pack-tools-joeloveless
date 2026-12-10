@@ -193,6 +193,9 @@ function New-JLMaesterTest {
     $ErrorActionPreference = 'Stop'
     Assert-JLMaester
     if ($PSCmdlet.ParameterSetName -eq 'Definition') {
+        foreach ($name in 'FromPolicy', 'NoChildren') {
+            if ($PSBoundParameters.ContainsKey($name)) { throw "-Path builds from the file alone, with the children it lists; leave out -$name." }
+        }
         $defaults = @{}
         $runOnly = @('Path', 'RepoPath', 'WhatIf', 'Confirm') + [System.Management.Automation.PSCmdlet]::CommonParameters
         foreach ($key in $PSBoundParameters.Keys) { if ($key -notin $runOnly) { $defaults[$key] = $PSBoundParameters[$key] } }
