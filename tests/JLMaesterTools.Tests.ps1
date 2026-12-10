@@ -101,7 +101,157 @@ function Test-JLAbovelockAllowcortanaabovelock {
 
 '@ -replace "`r`n", "`n"
 
+    function Set-Definition([string] $Path, [object[]] $Recommendations, [string] $Pack = 'cis-win11-intune-l1') {
+        $folder = Split-Path -Parent $Path
+        if (-not (Test-Path $folder)) { $null = New-Item -ItemType Directory -Path $folder -Force }
+        @{ schemaVersion = 1; pack = $Pack; recommendations = @($Recommendations) } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $Path
+    }
+
+    function New-Entry($Ref, [string] $Id, $Value, [hashtable] $Test = @{}) {
+        $fields = @{ severity = 'High'; name = "Setting $Id"; valueName = 'Block'; categoryPath = 'Above Lock' }
+        foreach ($key in $Test.Keys) { $fields[$key] = $Test[$key] }
+        @{ ref = $Ref; target = @{ type = 'settingsCatalog'; id = $Id }; rule = @{ op = 'equals'; value = $Value }; test = $fields }
+    }
+
     function Read-Text([string] $Path) { [System.IO.File]::ReadAllText($Path) -replace "`r`n", "`n" }
+}
+
+Describe 'ConvertFrom-JLDefinition' {
+    BeforeAll {
+        function Read-Definition([object[]] $Recommendations) {
+            $path = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N')).json"
+            Set-Definition $path $Recommendations
+            InModuleScope JLMaesterTools -Parameters @{ Path = $path } { ConvertFrom-JLDefinition -Path $Path }
+        }
+    }
+
+    It 'maps an entry to New-JLMaesterTest parameters' {
+        $out = Read-Definition (New-Entry '1.1' x x_0 @{ description = 'd'; platform = 'windows10'; investigate = @{ patterns = 'a$', 'b$'; reason = 'r' }; replace = $true })
+        $out.Pack | Should -Be 'cis-win11-intune-l1'
+        $entry = $out.Entries[0]
+        $entry.Error | Should -BeNullOrEmpty
+        $entry.Entry | Should -Be 1
+        $p = $entry.Params
+        $p.Recommendation | Should -Be '1.1'
+        $p.Operator | Should -Be 'eq'
+        $p.Expected | Should -Be 'x_0'
+        $p.SettingDefinitionId | Should -Be 'x'
+        $p.SettingDisplayName | Should -Be 'Setting x'
+        $p.ValueDisplayName | Should -Be 'Block'
+        $p.Severity | Should -Be 'High'
+        $p.Description | Should -Be 'd'
+        $p.CategoryPath | Should -Be 'Above Lock'
+        $p.Platform | Should -Be 'windows10'
+        $p.InvestigateExpected | Should -Be 'a$', 'b$'
+        $p.InvestigateReason | Should -Be 'r'
+        $p.Replace | Should -BeTrue
+    }
+
+    It 'maps every rule op' {
+        $ops = [ordered]@{ equals = 'eq'; atLeast = 'ge'; atMost = 'le'; onlyFrom = 'in'; includes = 'contains'; notEquals = 'ne'; notOneOf = 'notIn'; greaterThan = 'gt'; lessThan = 'lt'; matches = 'match'; exists = 'exists' }
+        $n = 0
+        $entries = foreach ($op in $ops.Keys) { $n++; $e = New-Entry "1.$n" "s$n" v; $e.rule = if ($op -eq 'exists') { @{ op = $op } } else { @{ op = $op; value = 'v' } }; $e }
+        $out = Read-Definition $entries
+        @($out.Entries | Where-Object Error).Count | Should -Be 0
+        @($out.Entries | ForEach-Object { $_.Params.Operator }) | Should -Be @($ops.Values)
+        $out.Entries[10].Params.ContainsKey('Expected') | Should -BeFalse
+    }
+
+    It 'keeps ; and | and writes booleans and numbers as text' {
+        $list = New-Entry '1.4' l x
+        $list.rule = @{ op = 'onlyFrom'; values = @('a', 'b') }
+        $out = Read-Definition @((New-Entry '1.1' s 'O:BAG:(A;;RC;;;BA)|z'), (New-Entry '1.2' b $true), (New-Entry '1.3' n 6), $list)
+        @($out.Entries[0].Params.Expected).Count | Should -Be 1
+        $out.Entries[0].Params.Expected | Should -BeExactly 'O:BAG:(A;;RC;;;BA)|z'
+        $out.Entries[1].Params.Expected | Should -BeExactly 'true'
+        $out.Entries[2].Params.Expected | Should -BeExactly '6'
+        $out.Entries[3].Params.Expected | Should -Be 'a', 'b'
+    }
+
+    It 'maps compliance, profile, tenantSetting and manual targets' {
+        $out = Read-Definition @(
+            @{ ref = '4.1'; target = @{ type = 'deviceConfiguration'; odataType = 'microsoft.graph.iosCompliancePolicy'; property = 'p' }; rule = @{ op = 'equals'; value = 'true' }; test = @{ severity = 'High' } }
+            @{ ref = '3.1'; target = @{ type = 'deviceConfiguration'; odataType = '#microsoft.graph.iosGeneralDeviceConfiguration'; property = 'q' }; rule = @{ op = 'equals'; value = 'true' } }
+            @{ ref = '5.1'; target = @{ type = 'tenantSetting'; property = 'secureByDefault' }; rule = @{ op = 'equals'; value = 'true' } }
+            @{ ref = $null; target = @{ type = 'manual'; category = 'System Services'; name = 'IIS'; ref = '82.7' }; rule = @{ op = 'equals'; value = 'Disabled' }; test = @{ severity = 'Medium'; skipReason = 'Script' } }
+        )
+        @($out.Entries | Where-Object Error).Count | Should -Be 0
+        $p = @($out.Entries.Params)
+        $p[0].Source | Should -Be 'compliance'
+        $p[0].ODataType | Should -Be '#microsoft.graph.iosCompliancePolicy'
+        $p[0].Property | Should -Be 'p'
+        $p[1].Source | Should -Be 'deviceConfiguration'
+        $p[1].ODataType | Should -Be '#microsoft.graph.iosGeneralDeviceConfiguration'
+        $p[2].Source | Should -Be 'tenantSetting'
+        $p[3].Recommendation | Should -Be '82.7'
+        $p[3].SettingDisplayName | Should -Be 'IIS'
+        $p[3].ValueDisplayName | Should -Be 'Disabled'
+        $p[3].Area | Should -Be 'System Services'
+        $p[3].SkipReason | Should -Be 'Script'
+        foreach ($name in 'Operator', 'Expected', 'SettingDefinitionId') { $p[3].ContainsKey($name) | Should -BeFalse }
+    }
+
+    It 'maps children in order' {
+        $e = New-Entry '1.1' parent p_1 @{ namedByChild = $true }
+        $e.children = @(
+            @{ id = 'c1'; rule = @{ op = 'equals'; value = 'c1_0' }; name = 'One'; valueName = 'Zero' }
+            @{ id = 'c2'; rule = @{ op = 'onlyFrom'; values = @('a', 'b') }; name = 'Two'; valueName = 'A, B' }
+        )
+        $p = (Read-Definition $e).Entries[0].Params
+        $p.NamedByChild | Should -BeTrue
+        $p.ChildSettingDefinitionId | Should -Be 'c1', 'c2'
+        $p.ChildOperator | Should -Be 'eq', 'in'
+        $p.ChildExpected | Should -Be 'c1_0', 'a|b'
+        $p.ChildDisplayName | Should -Be 'One', 'Two'
+        $p.ChildValueDisplayName | Should -Be 'Zero', 'A, B'
+    }
+
+    It 'groups entries that share a ref' {
+        $out = Read-Definition @(
+            (New-Entry '2.1' desktop 10 @{ name = 'Timer'; categoryPath = 'Energy Saver > Desktop Power'; cspUrl = 'https://learn.microsoft.com/a' })
+            (New-Entry '2.1' battery 10 @{ name = 'Timer'; categoryPath = 'Energy Saver > Battery'; cspUrl = 'https://learn.microsoft.com/b' })
+        )
+        $out.Entries.Count | Should -Be 1
+        $out.Entries[0].Error | Should -BeNullOrEmpty
+        $p = $out.Entries[0].Params
+        $p.SettingDefinitionId | Should -Be 'desktop', 'battery'
+        $p.SettingDisplayName | Should -Be 'Timer'
+        $p.SettingPath | Should -Be 'Energy Saver > Desktop Power > Timer', 'Energy Saver > Battery > Timer'
+        $p.CategoryPath | Should -Be 'Energy Saver'
+        @($p.Expected).Count | Should -Be 1
+        $p.CspUrl | Should -Be 'https://learn.microsoft.com/a'
+    }
+
+    It 'skips entries without a ref and lists them' {
+        $out = Read-Definition @((New-Entry '1.1' x x_0), (New-Entry $null y y_0))
+        $out.Entries.Count | Should -Be 1
+        $out.Skipped | Should -Be 'entry 2 (Setting y)'
+    }
+
+    It 'says what is wrong with an entry: <Name>' -ForEach @(
+        @{ Name = 'a numeric ref'; Want = '*ref must be text*'; Edit = { param($a, $b) $a.ref = 1.10 } }
+        @{ Name = 'a misspelled field'; Want = "*unknown field 'severty'*"; Edit = { param($a, $b) $a.test.severty = 'High' } }
+        @{ Name = 'a group that disagrees'; Want = '*entries 1 and 2 differ in severity*'; Edit = { param($a, $b) $b.ref = $a.ref; $b.test.severity = 'Low' } }
+        @{ Name = 'an exactly rule'; Want = '*has no pack operator*'; Edit = { param($a, $b) $a.rule = @{ op = 'exactly'; values = @('x') } } }
+        @{ Name = 'several values for equals'; Want = '*takes one value*'; Edit = { param($a, $b) $a.rule = @{ op = 'equals'; values = @('x', 'y') } } }
+        @{ Name = 'a ref shared with a child entry'; Want = '*is in entries 1 and 2*'; Edit = { param($a, $b) $b.ref = $a.ref; $b.children = @(@{ id = 'c'; rule = @{ op = 'equals'; value = '1' } }) } }
+    ) {
+        $a = New-Entry '1.1' x x_0
+        $b = New-Entry '1.2' y y_0
+        & $Edit $a $b
+        (Read-Definition @($a, $b)).Entries.Error -join '; ' | Should -BeLike $Want
+    }
+
+    It 'stops on a missing file, bad JSON or another schemaVersion' {
+        $path = Join-Path $TestDrive 'bad.json'
+        { InModuleScope JLMaesterTools -Parameters @{ Path = $path } { ConvertFrom-JLDefinition -Path $Path } } | Should -Throw '*does not exist*'
+        Set-Content $path '{ nope'
+        { InModuleScope JLMaesterTools -Parameters @{ Path = $path } { ConvertFrom-JLDefinition -Path $Path } } | Should -Throw '*not valid JSON*'
+        Set-Content $path '{ "schemaVersion": 2, "recommendations": [] }'
+        { InModuleScope JLMaesterTools -Parameters @{ Path = $path } { ConvertFrom-JLDefinition -Path $Path } } | Should -Throw '*schemaVersion*'
+        Set-Content $path '{ "schemaVersion": 1 }'
+        { InModuleScope JLMaesterTools -Parameters @{ Path = $path } { ConvertFrom-JLDefinition -Path $Path } } | Should -Throw '*recommendations*'
+    }
 }
 
 Describe 'New-JLMaesterPack' {
