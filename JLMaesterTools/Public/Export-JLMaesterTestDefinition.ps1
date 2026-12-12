@@ -9,8 +9,10 @@ function Export-JLMaesterTestDefinition {
         and compliance policies whose name matches -PolicyName and writes one recommendation each, in EndpointBaseline's
         baseline format with a 'test' block:
 
-        - a setting, with the children the policies configure under it listed in 'children'. To number one child
-          separately, copy the entry, keep that child and set test.namedByChild;
+        - a setting, checked alone;
+        - one more for each child the policies configure under it: the setting and that child in the same policy, the
+          child listed in 'children' with test.namedByChild. To check children together instead, move them into one
+          entry's 'children' and remove test.namedByChild;
         - a list (such as a user right's accounts) with the rule op onlyFrom, so every configured value must be one of
           them. Change it to includes when the benchmark says the list must include them;
         - a configured property of a profile or compliance policy, named after the Graph property.
@@ -186,7 +188,7 @@ function Export-JLMaesterTestDefinition {
             $childGroups = @(& $inOrder @($valued | Where-Object { $owners[$_.SettingDefinitionId] -eq $id }) SettingDefinitionId)
             $childIds = @($childGroups | ForEach-Object Name)
 
-            # A test of the setting alone, or with every child the policy configures, covers the setting; a test that
+            # A test of the setting alone, or with every child the policies configure, covers the setting; a test that
             # names a child covers that child.
             $done = @()
             if ($tested.ContainsKey($id)) { $done = $tested[$id].ToArray() }
@@ -198,7 +200,6 @@ function Export-JLMaesterTestDefinition {
                 elseif ($childIds.Count -and @($childIds | Where-Object { $_ -notin $names }).Count -eq 0) { $settingTested = $true }
                 foreach ($c in $names) { $childTested[$c] = $true }
             }
-            if ($settingTested) { continue }
 
             $children = @(foreach ($group in $childGroups) {
                     $child = $group.Group[0]
@@ -207,13 +208,10 @@ function Export-JLMaesterTestDefinition {
                     [ordered]@{ id = $group.Name; rule = & $ruleOf $childValue.Values; name = $(if ($child.DisplayName) { ConvertTo-JLDisplayName -Text $child.DisplayName } else { $group.Name }); valueName = $childValue.Labels -join ', ' }
                 })
             $value = & $valueOf $setting
-            $untested = @($children | Where-Object { -not $childTested.ContainsKey($_.id) })
-            if ($untested.Count -eq $children.Count) {
-                $recommendations.Add((& $newEntry $setting $value $children))
-            } else {
-                # Some children have their own tests, so the rest are listed one by one.
-                $recommendations.Add((& $newEntry $setting $value @()))
-                foreach ($child in $untested) { $recommendations.Add((& $newEntry $setting $value @($child) -NamedByChild)) }
+            # The setting alone, then one entry per child, so a failing test names the one setting that is wrong.
+            if (-not $settingTested) { $recommendations.Add((& $newEntry $setting $value @())) }
+            foreach ($child in @($children | Where-Object { -not $childTested.ContainsKey($_.id) })) {
+                $recommendations.Add((& $newEntry $setting $value @($child) -NamedByChild))
             }
         }
     }

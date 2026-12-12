@@ -22,7 +22,7 @@ The packs repository's `tools/*.ps1` scripts find the module on their own when t
 | --- | --- |
 | `New-JLMaesterPack` | A new pack for one baseline profile: manifest, guide, README, suite, framework file with the benchmark name and version, helpers, the repository README row and a CHANGELOG section. Undoes everything if the pack fails the checks |
 | `New-JLMaesterTest` | A setting test, numbered after the pack's last one (Area comes from the setting's Intune category, Product from the pack's framework file, Feature from where the setting lives: Device configuration, Endpoint security, Device compliance or Tenant administration): `Test.<ID>.ps1` and `.md` from the template, the framework requirement, the README row, the CHANGELOG line and a version bump once the current version is released. `-FromPolicy` reads the ids from a policy in your tenant, with the child settings it configures under the setting (checked in the same policy; `-NoChildren` skips them); `-WhatIf` returns both drafts without writing. `-Path definition.json` writes one test per recommendation of a definition, all or nothing |
-| `Export-JLMaesterTestDefinition` | Writes a definition from your tenant's policies: one recommendation per setting or property, with `ref` filled in as `Category.Number` and `severity` left for you to fill in, and a warning when policies set one setting differently. Read-only in the tenant |
+| `Export-JLMaesterTestDefinition` | Writes a definition from your tenant's policies: one recommendation per setting, child setting or property, with `ref` filled in as `Category.Number` and `severity` left for you to fill in, and a warning when policies set one setting differently. Read-only in the tenant |
 | `Find-JLIntuneSetting` | Read-only lookup in your tenant's settings catalog policies: setting definition id, configured value, every option with its label, category |
 | `Sync-JLMaesterHelper` | Copies `shared/helpers` into every pack (`-Check` only compares) |
 | `Test-JLMaesterPack` | The checks CI runs: helpers in sync, `Test-MtPack` valid with Low risk and no findings, every test valid, the benchmark version named consistently, every test runnable |
@@ -133,9 +133,10 @@ overrides the file's `pack`. Every test needs a `severity`. `Area` comes from `c
 A setting with several values, such as a user right's accounts, is exported with `onlyFrom`: every account the policy
 grants must be one of them. Change it to `includes` when the benchmark says the list must include them.
 
-**Children.** The export lists a setting's children inside its entry, for a recommendation that numbers them together
-(such as SMB v1). When the benchmark numbers a parent's children separately (CIS writes them `<setting>: <child>`),
-copy the entry for each one, keep that child and set `test.namedByChild`: the title and function name then name it.
+**Children.** The export writes a setting's entry alone, then one entry per child the policies configure under it: the
+setting and that child in the same policy, with `test.namedByChild`, so the title and function name name the child and a
+failing test points at one setting. When a benchmark numbers several children as one recommendation (such as SMB v1),
+move them into one entry's `children` and remove `test.namedByChild`.
 
 **Several settings, one recommendation**, such as macOS Energy Saver's Display Sleep Timer under Desktop Power, Laptop
 Battery Power and Laptop Power: give the entries the same `ref`. They become one test, which passes only when each

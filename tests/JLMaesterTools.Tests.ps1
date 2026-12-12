@@ -1124,9 +1124,10 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $null = New-FixturePack -Repo $built
         $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $built).Path
         $json = Get-Content $path -Raw | ConvertFrom-Json
-        $refs = @{ 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock' = '1.1'; smb = '4.4.2'; ur_network = '90.2' }
-        $json.recommendations = @($json.recommendations | Where-Object { $refs[$_.target.id] })
-        foreach ($r in $json.recommendations) { $r.ref = $refs[$r.target.id]; $r.test.severity = 'High' }
+        $refs = @{ 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock' = '1.1'; 'smb' = '4.4.2'; 'smb smb_driver' = '4.4.3'; 'ur_network' = '90.2' }
+        $key = { param($r) @(@($r.target.id) + @($r.children.id) | Where-Object { $_ }) -join ' ' }
+        $json.recommendations = @($json.recommendations | Where-Object { $refs[(& $key $_)] })
+        foreach ($r in $json.recommendations) { $r.ref = $refs[(& $key $r)]; $r.test.severity = 'High' }
         $json | ConvertTo-Json -Depth 20 | Set-Content $path
         $null = New-JLMaesterTest -RepoPath $built -Path $path -WarningAction SilentlyContinue
 
@@ -1134,33 +1135,27 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $null = New-FixturePack -Repo $single
         $common = @{ RepoPath = $single; Pack = 'cis-win11-intune-l1'; Severity = 'High'; FromPolicy = 'W11_D_CISL1_*' }
         $null = New-JLMaesterTest @common -Recommendation 1.1 -SettingDefinitionId device_vendor_msft_policy_config_abovelock_allowcortanaabovelock
-        $null = New-JLMaesterTest @common -Recommendation 4.4.2 -SettingDefinitionId smb
+        $null = New-JLMaesterTest @common -Recommendation 4.4.2 -SettingDefinitionId smb -NoChildren
+        $null = New-JLMaesterTest @common -Recommendation 4.4.3 -SettingDefinitionId smb -ChildSettingDefinitionId smb_driver
         $null = New-JLMaesterTest @common -Recommendation 90.2 -SettingDefinitionId ur_network
         Get-TestText $built | Should -BeExactly (Get-TestText $single)
         { Test-JLMaesterPack -RepoPath $built -InformationAction SilentlyContinue } | Should -Not -Throw
     }
 
-    It 'writes one test per child from two namedByChild entries' {
+    It 'writes a test of the setting alone and one per child from an exported definition' {
         $repo = New-FixtureRepo
         $null = New-FixturePack -Repo $repo
         $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo).Path
         $json = Get-Content $path -Raw | ConvertFrom-Json
-        $rpc = $json.recommendations | Where-Object { $_.target.id -eq 'rpc' } | ConvertTo-Json -Depth 20
-        $entries = foreach ($i in 0, 1) {
-            $entry = $rpc | ConvertFrom-Json
-            $entry.ref = "4.7.$($i + 3)"
-            $entry.test.severity = 'High'
-            $entry.children = @($entry.children[$i])
-            $entry.test | Add-Member -NotePropertyName namedByChild -NotePropertyValue $true
-            $entry
-        }
-        $json.recommendations = @($entries)
+        $json.recommendations = @($json.recommendations | Where-Object { $_.target.id -eq 'rpc' })
+        foreach ($r in $json.recommendations) { $r.test.severity = 'High' }
         $json | ConvertTo-Json -Depth 20 | Set-Content $path
         $out = @(New-JLMaesterTest -RepoPath $repo -Path $path)
-        $out.Title | Should -Be 'Configure RPC connection settings: Protocol to use for outgoing RPC connections is set to Enabled: RPC over TCP',
+        $out.Title | Should -Be 'Configure RPC connection settings is set to Enabled',
+            'Configure RPC connection settings: Protocol to use for outgoing RPC connections is set to Enabled: RPC over TCP',
             'Configure RPC connection settings: Use authentication for outgoing RPC connections is set to Enabled: Default'
-        $out.Children | Should -Be 'Protocol to use for outgoing RPC connections = RPC over TCP', 'Use authentication for outgoing RPC connections = Default'
-        Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.001.ps1') | Should -Match '^function Test-JLRpcProtocol \{'
+        $out.Children | Should -Be '', 'Protocol to use for outgoing RPC connections = RPC over TCP', 'Use authentication for outgoing RPC connections = Default'
+        Read-Text (Join-Path $repo 'cis-win11-intune-l1/tests/Test.MP.JL.CISW11INT.L1.002.ps1') | Should -Match '^function Test-JLRpcProtocol \{'
         { Test-JLMaesterPack -RepoPath $repo -InformationAction SilentlyContinue } | Should -Not -Throw
     }
 
@@ -1284,13 +1279,13 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $out.Expected | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_1'
         { New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana Above Lock' -ValueDisplayName Maybe -Description 'x' -Product Intune -Feature F -Area A -WhatIf } | Should -Throw '*no option labelled*Block*Allow*'
     }
-    It 'writes a definition of the policies, children inline, ref filled and severity empty' {
+    It 'writes a definition of the policies, one entry per setting and per child, ref filled and severity empty' {
         $repo = New-FixtureRepo
         $null = New-FixturePack -Repo $repo
         $result = Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo
         $path = Join-Path $repo 'definitions/cis-win11-intune-l1.json'
         $result.Path | Should -Be $path
-        $result.Entries | Should -Be 5
+        $result.Entries | Should -Be 9
         $json = Get-Content $path -Raw | ConvertFrom-Json
         $json.schemaVersion | Should -Be 1
         $json.baseline.id | Should -Be 'cis-win11-l1'
@@ -1300,7 +1295,7 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $json.policies | Should -Be 'W11_D_CISL1_*'
         $json.PSObject.Properties.Name | Should -Not -Contain 'compliancePolicies'
         $all = @($json.recommendations)
-        $all.target.id | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock', 'smb', 'rpc', 'dev', 'ur_network'
+        $all.target.id | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock', 'smb', 'smb', 'rpc', 'rpc', 'rpc', 'dev', 'dev', 'ur_network'
         @($all | Where-Object { $null -ne $_.test.severity }).Count | Should -Be 0
         foreach ($entry in $all) {
             $category = (@($entry.test.categoryPath -split '>')[-1] -replace '\s+settings\s*$', '') -replace '[^A-Za-z0-9]', ''
@@ -1317,18 +1312,28 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $above.test.platform | Should -Be 'windows10'
         $above.test.cspUrl | Should -Be 'https://learn.microsoft.com/windows/client-management/mdm/policy-csp-abovelock'
         $above.PSObject.Properties.Name | Should -Not -Contain 'children'
-        $smb = $all[1]
-        $smb.test.feature | Should -Be 'Endpoint security'
-        $smb.children.id | Should -Be 'smb_driver'
-        $smb.children[0].rule.value | Should -Be 'smb_driver_4'
-        $smb.children[0].valueName | Should -Be 'Disable driver (recommended)'
-        $all[2].children.id | Should -Be 'rpc_protocol', 'rpc_auth'
-        $all[2].children[0].name | Should -Be 'Protocol to use for outgoing RPC connections'
-        $all[3].children[0].rule.op | Should -Be 'onlyFrom'
-        $all[3].children[0].rule.values | Should -Be '{class-a}', '{class-b}'
-        $all[4].rule.op | Should -Be 'onlyFrom'
-        $all[4].rule.values | Should -Be '*S-1-5-32-544', '*S-1-5-32-555'
-        $all[4].test.name | Should -Be 'Access From Network'
+        # A setting with children: the setting alone, then one entry per child.
+        foreach ($i in 1, 3, 6) {
+            $all[$i].PSObject.Properties.Name | Should -Not -Contain 'children'
+            $all[$i].test.PSObject.Properties.Name | Should -Not -Contain 'namedByChild'
+        }
+        foreach ($i in 2, 4, 5, 7) {
+            @($all[$i].children).Count | Should -Be 1
+            $all[$i].test.namedByChild | Should -BeTrue
+        }
+        $all[1].test.feature | Should -Be 'Endpoint security'
+        $all[2].test.feature | Should -Be 'Endpoint security'
+        $all[2].children.id | Should -Be 'smb_driver'
+        $all[2].children[0].rule.value | Should -Be 'smb_driver_4'
+        $all[2].children[0].valueName | Should -Be 'Disable driver (recommended)'
+        $all[4].children.id | Should -Be 'rpc_protocol'
+        $all[4].children[0].name | Should -Be 'Protocol to use for outgoing RPC connections'
+        $all[5].children.id | Should -Be 'rpc_auth'
+        $all[7].children[0].rule.op | Should -Be 'onlyFrom'
+        $all[7].children[0].rule.values | Should -Be '{class-a}', '{class-b}'
+        $all[8].rule.op | Should -Be 'onlyFrom'
+        $all[8].rule.values | Should -Be '*S-1-5-32-544', '*S-1-5-32-555'
+        $all[8].test.name | Should -Be 'Access From Network'
     }
 
     It 'numbers a ref after the highest one the pack has in its category' {
@@ -1370,11 +1375,22 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $null = New-JLMaesterTest @common -Recommendation 4.7.3 -ChildSettingDefinitionId rpc_protocol
         $null = Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo
         $all = @((Get-Content (Join-Path $repo 'definitions/cis-win11-intune-l1.json') -Raw | ConvertFrom-Json).recommendations)
-        $all.target.id | Should -Be 'smb', 'rpc', 'rpc', 'dev', 'ur_network'
-        # rpc: the setting alone, then its untested child on its own.
-        $all[1].PSObject.Properties.Name | Should -Not -Contain 'children'
-        $all[2].children.id | Should -Be 'rpc_auth'
-        $all[2].test.namedByChild | Should -BeTrue
+        $all.target.id | Should -Be 'smb', 'smb', 'rpc', 'rpc', 'dev', 'dev', 'ur_network'
+        # rpc: the setting alone, then only its untested child.
+        $all[2].PSObject.Properties.Name | Should -Not -Contain 'children'
+        $all[3].children.id | Should -Be 'rpc_auth'
+        $all[3].test.namedByChild | Should -BeTrue
+    }
+
+    It 'still exports the children of a setting a test checks alone' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $null = New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDefinitionId smb -NoChildren -Recommendation 4.4.2
+        $null = Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo
+        $smb = @((Get-Content (Join-Path $repo 'definitions/cis-win11-intune-l1.json') -Raw | ConvertFrom-Json).recommendations | Where-Object { $_.target.id -eq 'smb' })
+        $smb.Count | Should -Be 1
+        $smb[0].children.id | Should -Be 'smb_driver'
+        $smb[0].test.namedByChild | Should -BeTrue
     }
 
     It 'does not overwrite a definition without -Force, and takes a relative -Path from the current location' {
