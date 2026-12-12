@@ -4,10 +4,9 @@ function New-JLMaesterPack {
         Creates a pack in a packs repository: one baseline profile, ready for New-JLMaesterTest.
     .DESCRIPTION
         Runs New-MtPack for the Guid and Maester's own checks of the Id and Code, then writes the repository's layout:
-        maester-pack.json (read-only Graph scopes, Banner assets/banner.png), maester-pack.guide.json, README.md,
-        tests/suite.json and the framework file that holds the benchmark name and version. It creates the assets
-        folder and draws assets/banner.png with New-JLMaesterBanner; if that fails (not Windows, or no IBM Plex Mono) you
-        get a warning and no banner. Copies the shared helpers in, adds the pack's row to
+        maester-pack.json (read-only Graph scopes), maester-pack.guide.json, README.md,
+        tests/suite.json and the framework file that holds the benchmark name and version. The pack's display name is the
+        benchmark name. Copies the shared helpers in, adds the pack's row to
         the repository README and a '## <folder> 0.1.0' section to CHANGELOG.md, then runs Test-JLMaesterPack on it.
         If anything fails, the pack folder is removed and the README and CHANGELOG are put back.
 
@@ -17,14 +16,12 @@ function New-JLMaesterPack {
     .PARAMETER Code
         The start of every test ID: MP.<Code>.<recommendation>. Up to three dot-separated parts of 2-10 letters or
         digits, each starting with a letter, such as JL.CISW11INT.L2.
-    .PARAMETER Name
-        The display name, such as 'CIS Windows 11 Intune L2'.
     .PARAMETER FrameworkKey
         The framework key that tests name in Control, such as cis-intune-win11-l2. One per pack.
     .PARAMETER BenchmarkName
-        The benchmark's name, such as 'CIS Microsoft Intune for Windows 11 Benchmark'.
+        The benchmark's name, such as 'CIS Microsoft Intune for Windows 11 Benchmark'. Also the pack's display name.
     .PARAMETER BenchmarkVersion
-        The benchmark's version, such as 5.0.0. Set once, in the framework file.
+        The benchmark's version, such as 5.0.0 or 24H1. Set once, in the framework file.
     .PARAMETER BenchmarkUrl
         Where the benchmark is published.
     .PARAMETER Level
@@ -36,26 +33,28 @@ function New-JLMaesterPack {
     .PARAMETER Tags
         Suite tags that select every test of the pack, such as 'CIS-Intune', 'L2'. Maester reserves CIS, MT, Maester,
         Custom, All and the other built-in suite names.
+    .PARAMETER Categories
+        The manifest Categories. Add the platform, such as Intune, Devices, Windows. Default: Intune, Devices.
     .PARAMETER Description
         The manifest Description. Defaults to one built from the benchmark; it must name v<BenchmarkVersion>.
     .EXAMPLE
-        New-JLMaesterPack -Folder cis-win11-intune-l2 -Code JL.CISW11INT.L2 -Name 'CIS Windows 11 Intune L2' `
+        New-JLMaesterPack -Folder cis-win11-intune-l2 -Code JL.CISW11INT.L2 `
             -FrameworkKey cis-intune-win11-l2 -BenchmarkName 'CIS Microsoft Intune for Windows 11 Benchmark' `
-            -BenchmarkVersion 5.0.0 -BenchmarkUrl https://www.cisecurity.org/benchmark/intune -Level L2 -Tags CIS-Intune, L2
+            -BenchmarkVersion 5.0.0 -BenchmarkUrl https://www.cisecurity.org/benchmark/intune -Level L2 -Tags CIS-Intune, L2 `
+            -Categories Intune, Devices, Windows
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)] [ValidatePattern('^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$')] [string] $Folder,
         [Parameter(Mandatory)] [ValidatePattern('^[A-Za-z][A-Za-z0-9]{1,9}(\.[A-Za-z][A-Za-z0-9]{1,9}){0,2}$')] [string] $Code,
-        [Parameter(Mandatory)] [string] $Name,
         [Parameter(Mandatory)] [ValidatePattern('^[a-z0-9][a-z0-9.-]*$')] [string] $FrameworkKey,
         [Parameter(Mandatory)] [string] $BenchmarkName,
-        [Parameter(Mandatory)] [ValidatePattern('^\d+(\.\d+){0,3}$')] [string] $BenchmarkVersion,
+        [Parameter(Mandatory)] [ValidatePattern('^\d[A-Za-z0-9]*(\.[A-Za-z0-9]+){0,3}$')] [string] $BenchmarkVersion,
         [string] $BenchmarkUrl,
         [string] $Level,
         [ValidateLength(1, 40)] [string] $Product = 'Intune',
         [string[]] $Tags = @(),
-        [string[]] $Categories = @('Intune', 'Devices', 'Windows'),
+        [string[]] $Categories = @('Intune', 'Devices'),
         [string] $Description,
         [string] $RepoPath = (Get-Location).Path,
         [string] $Publisher = 'pacers31colts18',
@@ -93,8 +92,10 @@ function New-JLMaesterPack {
     $readmePath = Join-Path $repo 'README.md'
     $changelogPath = Join-Path $repo 'CHANGELOG.md'
     $state = Save-JLFileState -Path $readmePath, $changelogPath
+    # Undone in finally, not catch: a stopped run (Ctrl+C) skips catch blocks but still runs finally.
+    $done = $false
     try {
-        New-MtPack -Path $packPath -Id $id -Code $Code -Name $Name | Out-Null
+        New-MtPack -Path $packPath -Id $id -Code $Code -Name $BenchmarkName | Out-Null
         $guid = [string](Get-Content -LiteralPath (Join-Path $packPath 'maester-pack.json') -Raw | ConvertFrom-Json).Guid
         Get-ChildItem -LiteralPath (Join-Path $packPath 'tests') -Filter 'Test.*' | Remove-Item
 
@@ -102,7 +103,7 @@ function New-JLMaesterPack {
             '$schema'       = 'https://maester.dev/schemas/maester-pack-1.0.json'
             Id              = $id
             Guid            = $guid
-            Name            = $Name
+            Name            = $BenchmarkName
             Description     = $Description
             Version         = '0.1.0'
             Publisher       = $Publisher
@@ -114,7 +115,6 @@ function New-JLMaesterPack {
             Suites          = @('tests')
             Helpers         = @('helpers')
             Guide           = 'maester-pack.guide.json'
-            Banner          = 'assets/banner.png'
             Uses           = [ordered]@{
                 Services     = @('Graph')
                 GraphScopes  = @('DeviceManagementConfiguration.Read.All', 'GroupMember.Read.All')
@@ -125,7 +125,6 @@ function New-JLMaesterPack {
             Categories      = @($Categories)
         }
         Write-JLTextFile -Path (Join-Path $packPath 'maester-pack.json') -Text ($manifest | ConvertTo-Json -Depth 6)
-        New-Item -ItemType Directory -Path (Join-Path $packPath 'assets') -Force | Out-Null
 
         $guide = [ordered]@{
             '$schema'     = 'https://maester.dev/schemas/maester-pack-guide-1.0.json'
@@ -158,7 +157,7 @@ function New-JLMaesterPack {
 
         $suite = [ordered]@{
             Id              = $Code
-            Name            = $Name
+            Name            = $BenchmarkName
             Source          = 'Custom'
             Tags            = @($Tags)
             RequiresMaester = '3.0'
@@ -175,7 +174,7 @@ function New-JLMaesterPack {
         Write-JLFrameworkFile -Path (Join-Path $packPath "tests/frameworks/$FrameworkKey.json") -Framework ([pscustomobject]$framework)
 
         $readme = @"
-# $Name
+# $BenchmarkName
 
 A [Maester Pack](https://maester.dev/docs/packs) that checks your Intune policies against the $recommendations of
 the $benchmarkLink v$BenchmarkVersion. One test per setting; tests are numbered in the order they were added (MP.$Code.001), and each test's description names
@@ -239,18 +238,17 @@ The pack's Code and test IDs stay the same, so ``Update-MtPack`` moves everyone 
 "@
         Write-JLTextFile -Path (Join-Path $packPath 'README.md') -Text $readme
 
-        try { $null = New-JLMaesterBanner -Pack $Folder -RepoPath $repo }
-        catch { Write-Warning "No banner for $Folder`: $($_.Exception.Message) Run New-JLMaesterBanner -Pack $Folder before the first release." }
-
         Sync-JLMaesterHelper -RepoPath $repo -InformationAction SilentlyContinue
         $checks = if ($profileText) { "$BenchmarkName v$BenchmarkVersion, $profileText" } else { "$BenchmarkName v$BenchmarkVersion" }
-        Add-JLMarkdownTableRow -Path $readmePath -Header '| Pack | Folder | Code | Checks |' -Row "| $Name | [$Folder]($Folder/README.md) | ``$Code`` | $checks |"
+        Add-JLMarkdownTableRow -Path $readmePath -Header '| Pack | Folder | Code | Checks |' -Row "| $BenchmarkName | [$Folder]($Folder/README.md) | ``$Code`` | $checks |"
         Add-JLChangelogLine -Path $changelogPath -Folder $Folder -Version '0.1.0' -Intro 'First version.'
         Test-JLMaesterPack -RepoPath $repo -Pack $Folder -InformationAction SilentlyContinue
-    } catch {
-        if (Test-Path -LiteralPath $packPath) { Remove-Item -LiteralPath $packPath -Recurse -Force }
-        Restore-JLFileState -State $state
-        throw
+        $done = $true
+    } finally {
+        if (-not $done) {
+            if (Test-Path -LiteralPath $packPath) { Remove-Item -LiteralPath $packPath -Recurse -Force }
+            Restore-JLFileState -State $state
+        }
     }
 
     [pscustomobject]@{ Folder = $Folder; Id = $id; Code = $Code; Guid = $guid; Path = $packPath; FrameworkKey = $FrameworkKey }

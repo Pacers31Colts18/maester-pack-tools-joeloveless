@@ -39,7 +39,7 @@ function ConvertFrom-JLDefinition {
     }
     $allowed = @{
         recommendation = 'ref', 'target', 'rule', 'children', 'test', 'mixed'
-        target         = 'type', 'id', 'odataType', 'property', 'category', 'name', 'ref'
+        target         = 'type', 'id', 'odataType', 'property', 'category', 'name', 'ref', 'payloadType', 'key'
         rule           = 'op', 'value', 'values'
         child          = 'id', 'rule', 'name', 'valueName', 'mixed'
         test           = @($testFields.Keys) + 'investigate', 'namedByChild', 'replace'
@@ -62,6 +62,7 @@ function ConvertFrom-JLDefinition {
     }
     $readRule = {
         param($Rule)
+        if ($null -eq $Rule) { throw 'there is no rule' }
         & $checkFields $Rule 'rule'
         $op = [string]$Rule['op']
         if ($op -cnotin @($operators.Keys)) { throw "rule op '$op' has no pack operator" }
@@ -83,11 +84,12 @@ function ConvertFrom-JLDefinition {
         $ref = $null
         $problem = $null
         $isCatalogSetting = $false
+        $isProfileSetting = $false
         try {
             # The ref is read first, so every error after it can name the recommendation.
             $target = $recommendation['target']
             $test = $recommendation['test']
-            $type = [string]$target['type']
+            $type = if ($null -ne $target) { [string]$target['type'] } else { '' }
             $ref = $recommendation['ref']
             if ($null -eq $ref -and $type -ceq 'manual') { $ref = $target['ref'] }
             # JSON reads 1.10 as the number 1.1, so a number is refused rather than guessed at.
@@ -126,6 +128,7 @@ function ConvertFrom-JLDefinition {
                     $params.Source = 'tenantSetting'
                     $params.Property = [string]$target['property']
                 }
+                'customProfile' { $params.Source = 'customProfile' }
                 'manual' {
                     if (-not $params.SkipReason) { throw 'a manual target needs test.skipReason' }
                     $params.SettingDisplayName = [string]$target['name']
@@ -135,7 +138,26 @@ function ConvertFrom-JLDefinition {
                 default { throw "target type '$type' is not known" }
             }
 
-            if ($type -cne 'manual' -and $null -ne $recommendation['rule']) {
+            if ($type -ceq 'customProfile') {
+                # One setting of a macOS custom configuration profile: a payload type, a key (or the path to a value
+                # inside a dictionary or list) and the rule.
+                $payloadType = [string]$target['payloadType']
+                if (-not $payloadType) { throw 'a customProfile target needs a payloadType' }
+                $key = @(foreach ($part in @($target['key'])) { [string](& $asText $part 'target.key') })
+                if (-not $key.Count -or @($key | Where-Object { $_ -eq '' }).Count) { throw 'a customProfile target needs a key: one name, or a list of names' }
+                if (@($key | Where-Object { $_.Contains('/') }).Count) { throw "key name '$($key -join ', ')' holds a /, which the test reads as a step into a dictionary; write the path as a list" }
+                if ($null -eq $recommendation['rule']) { throw 'a customProfile target needs a rule' }
+                if (@($recommendation['children'] | Where-Object { $null -ne $_ }).Count) { throw 'a customProfile target has no children; give each key its own entry with the same ref' }
+                $rule = & $readRule $recommendation['rule']
+                if ($rule.Operator -ne 'exists' -and -not @($rule.Values | Where-Object { $_ -ne '' }).Count) { throw 'there is no rule value' }
+                if ($rule.Operator -in 'in', 'notIn', 'contains' -and @($rule.Values | Where-Object { $_.Contains('|') }).Count) { throw "a list value holds a |, which separates values in the test" }
+                $params.Operator = $rule.Operator
+                $params.ProfileSetting = [hashtable[]]@(@{ PayloadType = $payloadType; Key = [string[]]$key; Operator = $rule.Operator; Expected = [string[]]@($rule.Values) })
+            } elseif ($null -ne $target['payloadType'] -or $null -ne $target['key']) {
+                throw "payloadType and key are for a customProfile target, not $type"
+            }
+
+            if ($type -cnotin 'manual', 'customProfile' -and $null -ne $recommendation['rule']) {
                 $rule = & $readRule $recommendation['rule']
                 $params.Operator = $rule.Operator
                 if ($rule.Values.Count) { $params.Expected = [string[]]$rule.Values }
@@ -145,6 +167,7 @@ function ConvertFrom-JLDefinition {
             if ($children.Count) {
                 $read = @(foreach ($child in $children) {
                         & $checkFields $child 'child'
+                        if ($null -eq $child['rule']) { throw "child $($child['id']) needs a rule" }
                         $childRule = & $readRule $child['rule']
                         # There is no policy to fill these from, and the title and .md would be left with gaps.
                         if (-not $child['name']) { throw "child $($child['id']) needs a name" }
@@ -158,6 +181,7 @@ function ConvertFrom-JLDefinition {
                 $params.ChildValueDisplayName = [string[]]@($read.ValueName)
             }
             $isCatalogSetting = $type -ceq 'settingsCatalog' -and -not $children.Count
+            $isProfileSetting = $type -ceq 'customProfile'
         } catch { $problem = $_.Exception.Message }
 
         if (-not $problem -and -not $ref) {
@@ -166,7 +190,7 @@ function ConvertFrom-JLDefinition {
             continue
         }
         if ($ref) { $params.Recommendation = [string]$ref }
-        [pscustomobject]@{ Entry = $index; Ref = [string]$ref; Params = $params; Error = $problem; IsCatalogSetting = $isCatalogSetting }
+        [pscustomobject]@{ Entry = $index; Ref = [string]$ref; Params = $params; Error = $problem; IsCatalogSetting = $isCatalogSetting; IsProfileSetting = $isProfileSetting }
     }
 
     # Recommendations that share a ref are one test of several settings. One without a usable ref stands alone.
@@ -183,16 +207,20 @@ function ConvertFrom-JLDefinition {
         $first = $group[0]
         $problem = @($group | Where-Object Error | ForEach-Object { if ($_.Entry -eq $first.Entry) { $_.Error } else { "entry $($_.Entry): $($_.Error)" } }) -join '; '
         $params = $first.Params
+        $profileGroup = @($group | Where-Object IsProfileSetting).Count -eq $group.Count
         if ($group.Count -gt 1 -and -not $problem) {
             $numbers = @($group.Entry)
             $list = "$($numbers[0..($numbers.Count - 2)] -join ', ') and $($numbers[-1])"
-            $repeated = @($group | Group-Object { "$($_.Params.SettingDefinitionId)" } | Where-Object Count -GT 1)
-            $empty = @($group | Where-Object { $_.Params.Operator -ne 'exists' -and -not @($_.Params.Expected | Where-Object { $_ }).Count })
-            if (@($group | Where-Object { -not $_.IsCatalogSetting }).Count) { $problem = "ref $($first.Ref) is in entries $list; only settings catalog settings without children can share one test" }
+            # What each entry checks: a settings catalog id, or a payload type and key.
+            $repeated = @($group | Group-Object { if ($profileGroup) { "$($_.Params.ProfileSetting[0].PayloadType) $($_.Params.ProfileSetting[0].Key -join '/')" } else { "$($_.Params.SettingDefinitionId)" } } | Where-Object Count -GT 1)
+            $empty = @($group | Where-Object { -not $profileGroup -and $_.Params.Operator -ne 'exists' -and -not @($_.Params.Expected | Where-Object { $_ }).Count })
+            if (-not $profileGroup -and @($group | Where-Object { -not $_.IsCatalogSetting }).Count) { $problem = "ref $($first.Ref) is in entries $list; only settings catalog settings without children can share one test, or only customProfile settings" }
             elseif ($repeated.Count) { $problem = "entries $list repeat target $($repeated[0].Name); each entry of a shared ref checks its own setting" }
             elseif ($empty.Count) { $problem = "entry $($empty[0].Entry) has no rule value" }
             else {
-                $names = @($group | ForEach-Object { $_.Params.Keys } | Select-Object -Unique | Where-Object { $_ -notin $perSetting })
+                # Each custom profile setting has its own operator, and the test's name and value describe all of them.
+                $own = if ($profileGroup) { 'ProfileSetting', 'Operator', 'CspUrl' } else { $perSetting }
+                $names = @($group | ForEach-Object { $_.Params.Keys } | Select-Object -Unique | Where-Object { $_ -notin $own })
                 foreach ($name in $names) {
                     if (@($group | ForEach-Object { "$($_.Params[$name])" } | Select-Object -Unique).Count -le 1) { continue }
                     $field = @($testFields.Keys | Where-Object { $testFields[$_] -eq $name })
@@ -201,21 +229,18 @@ function ConvertFrom-JLDefinition {
                     break
                 }
             }
-            if (-not $problem) {
+            if (-not $problem -and $profileGroup) {
+                $params = @{} + $first.Params
+                $params.ProfileSetting = [hashtable[]]@($group | ForEach-Object { $_.Params.ProfileSetting })
+            } elseif (-not $problem) {
                 $params = @{} + $first.Params
                 $params.SettingDefinitionId = [string[]]@($group | ForEach-Object { $_.Params.SettingDefinitionId })
                 $unique = @($group | ForEach-Object { $_.Params.SettingDisplayName } | Where-Object { $_ } | Select-Object -Unique)
                 $params.SettingDisplayName = $unique -join ', '
                 $params.SettingPath = [string[]]@($group | ForEach-Object { if ($_.Params.CategoryPath) { "$($_.Params.CategoryPath) > $($_.Params.SettingDisplayName)" } else { [string]$_.Params.SettingDisplayName } })
                 # The category the settings share, such as Energy Saver for the three power sources.
-                $paths = @($group | ForEach-Object { , @([string]$_.Params.CategoryPath -split '\s*>\s*' | Where-Object { $_ }) })
-                $shared = @()
-                for ($i = 0; $i -lt $paths[0].Count; $i++) {
-                    $part = $paths[0][$i]
-                    if (@($paths | Where-Object { $_.Count -le $i -or $_[$i] -ne $part }).Count) { break }
-                    $shared += $part
-                }
-                if ($shared.Count) { $params.CategoryPath = $shared -join ' > ' } else { $params.Remove('CategoryPath') }
+                $shared = Get-JLSharedCategoryPath -Path @($group | ForEach-Object { [string]$_.Params.CategoryPath })
+                if ($shared) { $params.CategoryPath = $shared } else { $params.Remove('CategoryPath') }
                 $expected = [string[]]@($group | ForEach-Object { @($_.Params.Expected) -join '|' })
                 if (@($expected | Select-Object -Unique).Count -eq 1) { $expected = [string[]]@($expected[0]) }
                 if (@($expected | Where-Object { $_ }).Count) { $params.Expected = $expected }

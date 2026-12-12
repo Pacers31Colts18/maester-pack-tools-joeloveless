@@ -22,7 +22,7 @@ function Test-JlIntuneSetting {
     }
 
     function New-FixturePack([string] $Repo) {
-        New-JLMaesterPack -RepoPath $Repo -Folder cis-win11-intune-l1 -Code JL.CISW11INT.L1 -Name 'CIS Windows 11 Intune L1' `
+        New-JLMaesterPack -RepoPath $Repo -Folder cis-win11-intune-l1 -Code JL.CISW11INT.L1 `
             -FrameworkKey cis-intune-win11-l1 -BenchmarkName 'CIS Microsoft Intune for Windows 11 Benchmark' -BenchmarkVersion 5.0.0 `
             -BenchmarkUrl https://www.cisecurity.org/benchmark/intune -Level L1 -Tags CIS-Intune, L1 -InformationAction SilentlyContinue
     }
@@ -301,8 +301,8 @@ Describe 'New-JLMaesterPack' {
         $manifest.Version | Should -Be '0.1.0'
         $manifest.Description | Should -Be 'Checks that Intune policies configure the Level 1 recommendations of the CIS Microsoft Intune for Windows 11 Benchmark v5.0.0. One test per setting.'
         $manifest.Uses.GraphScopes | Should -Be 'DeviceManagementConfiguration.Read.All', 'GroupMember.Read.All'
-        $manifest.Banner | Should -Be 'assets/banner.png'
-        Test-Path (Join-Path $script:packPath 'assets') -PathType Container | Should -BeTrue
+        $manifest.Name | Should -Be 'CIS Microsoft Intune for Windows 11 Benchmark'
+        $manifest.PSObject.Properties['Banner'] | Should -BeNullOrEmpty
         $suite = Get-Content (Join-Path $script:packPath 'tests/suite.json') -Raw | ConvertFrom-Json
         $suite.Tags | Should -Be 'CIS-Intune', 'L1'
         $suite.Frameworks[0].Key | Should -Be 'cis-intune-win11-l1'
@@ -317,32 +317,21 @@ Describe 'New-JLMaesterPack' {
     }
 
     It 'adds the README row and the CHANGELOG section' {
-        Read-Text (Join-Path $script:repo 'README.md') | Should -Match ([regex]::Escape('| CIS Windows 11 Intune L1 | [cis-win11-intune-l1](cis-win11-intune-l1/README.md) | `JL.CISW11INT.L1` | CIS Microsoft Intune for Windows 11 Benchmark v5.0.0, Level 1 |'))
+        Read-Text (Join-Path $script:repo 'README.md') | Should -Match ([regex]::Escape('| CIS Microsoft Intune for Windows 11 Benchmark | [cis-win11-intune-l1](cis-win11-intune-l1/README.md) | `JL.CISW11INT.L1` | CIS Microsoft Intune for Windows 11 Benchmark v5.0.0, Level 1 |'))
         Read-Text (Join-Path $script:repo 'CHANGELOG.md') | Should -Be "# Changelog`n`n## cis-win11-intune-l1 0.1.0`n`nFirst version.`n"
     }
 
     It 'refuses a reserved tag, an overlapping Code and a framework key in use, and leaves nothing behind' {
         $readme = Read-Text (Join-Path $script:repo 'README.md')
-        { New-JLMaesterPack -RepoPath $script:repo -Folder p2 -Code JL.P2 -Name P2 -FrameworkKey p2 -BenchmarkName B -BenchmarkVersion 1.0 -Tags CIS } | Should -Throw '*reserved*'
-        { New-JLMaesterPack -RepoPath $script:repo -Folder p2 -Code JL.CISW11INT -Name P2 -FrameworkKey p2 -BenchmarkName B -BenchmarkVersion 1.0 } | Should -Throw '*overlaps*'
-        { New-JLMaesterPack -RepoPath $script:repo -Folder p2 -Code JL.P2 -Name P2 -FrameworkKey cis-intune-win11-l1 -BenchmarkName B -BenchmarkVersion 1.0 } | Should -Throw '*already declared*'
+        { New-JLMaesterPack -RepoPath $script:repo -Folder p2 -Code JL.P2 -FrameworkKey p2 -BenchmarkName B -BenchmarkVersion 1.0 -Tags CIS } | Should -Throw '*reserved*'
+        { New-JLMaesterPack -RepoPath $script:repo -Folder p2 -Code JL.CISW11INT -FrameworkKey p2 -BenchmarkName B -BenchmarkVersion 1.0 } | Should -Throw '*overlaps*'
+        { New-JLMaesterPack -RepoPath $script:repo -Folder p2 -Code JL.P2 -FrameworkKey cis-intune-win11-l1 -BenchmarkName B -BenchmarkVersion 1.0 } | Should -Throw '*already declared*'
         Test-Path (Join-Path $script:repo 'p2') | Should -BeFalse
         Read-Text (Join-Path $script:repo 'README.md') | Should -Be $readme
     }
 
-    It 'draws a 1200x630 banner and replaces it only with -Force' -Skip:(-not ($IsWindows -and (@("$env:LOCALAPPDATA\Microsoft\Windows\Fonts\IBMPlexMono-Regular.ttf", "$env:WINDIR\Fonts\IBMPlexMono-Regular.ttf") | Where-Object { Test-Path $_ }))) {
-        $banner = Join-Path $script:packPath 'assets/banner.png'
-        Add-Type -AssemblyName System.Drawing
-        $image = [System.Drawing.Image]::FromFile($banner)
-        $image.Width | Should -Be 1200
-        $image.Height | Should -Be 630
-        $image.Dispose()
-        { New-JLMaesterBanner -Pack cis-win11-intune-l1 -RepoPath $script:repo } | Should -Throw '*already exists*'
-        (New-JLMaesterBanner -Pack cis-win11-intune-l1 -RepoPath $script:repo -Force).FullName | Should -Be (Get-Item $banner).FullName
-    }
-
     It 'writes nothing with -WhatIf' {
-        New-JLMaesterPack -RepoPath $script:repo -Folder p3 -Code JL.P3 -Name P3 -FrameworkKey p3 -BenchmarkName B -BenchmarkVersion 1.0 -WhatIf
+        New-JLMaesterPack -RepoPath $script:repo -Folder p3 -Code JL.P3 -FrameworkKey p3 -BenchmarkName B -BenchmarkVersion 1.0 -WhatIf
         Test-Path (Join-Path $script:repo 'p3') | Should -BeFalse
     }
 }
@@ -476,6 +465,15 @@ Describe 'New-JLMaesterTest' {
         $ps1 | Should -Match ([regex]::Escape('        Property            = $Property'))
         $ps1 | Should -Not -Match 'SettingDefinitionId'
         { Test-JLMaesterPack -RepoPath $script:repo -InformationAction SilentlyContinue } | Should -Not -Throw
+    }
+
+    It 'does not send the reader to a script when a skipped test has its own remediation' {
+        $skip = @{ RepoPath = $script:repo; Pack = 'cis-win11-intune-l1'; Recommendation = '82.9'; Severity = 'Medium'; SettingDisplayName = 'Secure Boot'; ValueDisplayName = 'Full'; Area = 'System Services'; SkipReason = 'A device state'; Remediation = '1. Enable it in Recovery mode.' }
+        $out = New-JLMaesterTest @skip
+        $md = Read-Text (Join-Path $script:packPath "tests/Test.$($out.Id).md")
+        $md | Should -Match ([regex]::Escape("Check **Secure Boot** on the devices.`n"))
+        $md | Should -Match ([regex]::Escape('1. Enable it in Recovery mode.'))
+        $md | Should -Not -Match 'script that sets it'
     }
 
     It 'writes an always-skipped test with -SkipReason, from a manual entry too, and the pack still passes every check' {
@@ -1127,7 +1125,8 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $built).Path
         $json = Get-Content $path -Raw | ConvertFrom-Json
         $refs = @{ 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock' = '1.1'; smb = '4.4.2'; ur_network = '90.2' }
-        foreach ($r in $json.recommendations) { if ($refs[$r.target.id]) { $r.ref = $refs[$r.target.id]; $r.test.severity = 'High' } }
+        $json.recommendations = @($json.recommendations | Where-Object { $refs[$_.target.id] })
+        foreach ($r in $json.recommendations) { $r.ref = $refs[$r.target.id]; $r.test.severity = 'High' }
         $json | ConvertTo-Json -Depth 20 | Set-Content $path
         $null = New-JLMaesterTest -RepoPath $built -Path $path -WarningAction SilentlyContinue
 
@@ -1242,6 +1241,8 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $action.test.name = 'Mark device noncompliant'
         $action.test.valueName = 'Immediately'
         $action.test.categoryPath = 'Compliance > Actions for noncompliance'
+        $filled = 'iCloudBlockBackup', 'securityBlockJailbrokenDevices', 'mediaContentRatingAustralia.movieRating', $action.target.property
+        $json.recommendations = @($json.recommendations | Where-Object { $_.target.property -in $filled })
         $json | ConvertTo-Json -Depth 20 | Set-Content $path
         $out = @(New-JLMaesterTest -RepoPath $repo -Path $path -Severity High -WarningAction SilentlyContinue)
         $out.Title | Should -Be 'Block iCloud backup is set to Yes', 'mediaContentRatingAustralia.movieRating is set to mature', 'Jailbroken devices is set to Block', 'Mark device noncompliant is set to Immediately'
@@ -1283,7 +1284,7 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $out.Expected | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_1'
         { New-JLMaesterTest -RepoPath $repo -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana Above Lock' -ValueDisplayName Maybe -Description 'x' -Product Intune -Feature F -Area A -WhatIf } | Should -Throw '*no option labelled*Block*Allow*'
     }
-    It 'writes a definition of the policies, children inline, ref and severity empty' {
+    It 'writes a definition of the policies, children inline, ref filled and severity empty' {
         $repo = New-FixtureRepo
         $null = New-FixturePack -Repo $repo
         $result = Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo
@@ -1300,7 +1301,13 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $json.PSObject.Properties.Name | Should -Not -Contain 'compliancePolicies'
         $all = @($json.recommendations)
         $all.target.id | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock', 'smb', 'rpc', 'dev', 'ur_network'
-        @($all | Where-Object { $null -ne $_.ref -or $null -ne $_.test.severity }).Count | Should -Be 0
+        @($all | Where-Object { $null -ne $_.test.severity }).Count | Should -Be 0
+        foreach ($entry in $all) {
+            $category = (@($entry.test.categoryPath -split '>')[-1] -replace '\s+settings\s*$', '') -replace '[^A-Za-z0-9]', ''
+            $entry.ref | Should -Match "^$category\.\d+$"
+        }
+        @($all.ref | Select-Object -Unique).Count | Should -Be $all.Count
+        $all[0].ref | Should -Be 'AboveLock.1'
         $above = $all[0]
         $above.rule.op | Should -Be 'equals'
         $above.rule.value | Should -Be 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock_0'
@@ -1322,6 +1329,17 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $all[4].rule.op | Should -Be 'onlyFrom'
         $all[4].rule.values | Should -Be '*S-1-5-32-544', '*S-1-5-32-555'
         $all[4].test.name | Should -Be 'Access From Network'
+    }
+
+    It 'numbers a ref after the highest one the pack has in its category' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $framework = Join-Path $repo 'cis-win11-intune-l1/tests/frameworks/cis-intune-win11-l1.json'
+        $json = Get-Content $framework -Raw | ConvertFrom-Json
+        $json.Requirements = @([pscustomobject]@{ Id = 'AboveLock.7' }, [pscustomobject]@{ Id = 'AboveLock.2' }, [pscustomobject]@{ Id = '1.1' })
+        $json | ConvertTo-Json -Depth 5 | Set-Content $framework
+        $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $repo).Path
+        (Get-Content $path -Raw | ConvertFrom-Json).recommendations[0].ref | Should -Be 'AboveLock.8'
     }
 
     It 'writes profile and compliance properties to a definition' {
@@ -1398,5 +1416,253 @@ Describe 'Sync-JLMaesterHelper' {
         { Sync-JLMaesterHelper -RepoPath $repo -Check -InformationAction SilentlyContinue } | Should -Throw '*out of sync*'
         Sync-JLMaesterHelper -RepoPath $repo -InformationAction SilentlyContinue
         { Sync-JLMaesterHelper -RepoPath $repo -Check -InformationAction SilentlyContinue } | Should -Not -Throw
+    }
+}
+
+Describe 'customProfile definitions' {
+    BeforeAll {
+        function New-ProfileEntry($Ref, [string] $PayloadType, $Key, [string] $Op, $Value, [hashtable] $Test = @{}) {
+            $fields = @{ severity = 'Medium'; name = 'Camera'; valueName = 'False'; area = 'Restrictions' }
+            foreach ($name in $Test.Keys) { $fields[$name] = $Test[$name] }
+            $rule = @{ op = $Op }
+            if ($Op -in 'includes', 'onlyFrom', 'notOneOf') { $rule.values = @($Value) } elseif ($null -ne $Value) { $rule.value = $Value }
+            @{ ref = $Ref; target = @{ type = 'customProfile'; payloadType = $PayloadType; key = $Key }; rule = $rule; test = $fields }
+        }
+        function New-CameraEntry([hashtable] $Test = @{}) { New-ProfileEntry 'APPL-27-002017' 'com.apple.applicationaccess' 'allowCamera' 'equals' $false $Test }
+        function Read-Entry([object[]] $Recommendations) {
+            $path = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N')).json"
+            Set-Definition $path $Recommendations
+            InModuleScope JLMaesterTools -Parameters @{ Path = $path } { ConvertFrom-JLDefinition -Path $Path }
+        }
+        # The fixture pack with a helpers-local stub, as dod-macos-intune has.
+        function Add-ProfileHelper([string] $Repo) {
+            $pack = Join-Path $Repo 'cis-win11-intune-l1'
+            $null = New-Item -ItemType Directory -Path (Join-Path $pack 'helpers-local') -Force
+            Set-Content -LiteralPath (Join-Path $pack 'helpers-local/Test-JlIntuneCustomProfileSetting.ps1') -Value @'
+function Test-JlIntuneCustomProfileSetting {
+    [CmdletBinding()]
+    param([Parameter(ValueFromRemainingArguments)] $Rest)
+    $true
+}
+'@
+            $manifest = Join-Path $pack 'maester-pack.json'
+            $json = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            $json.Helpers = @('helpers', 'helpers-local')
+            Set-Content -LiteralPath $manifest -Value ($json | ConvertTo-Json -Depth 6)
+        }
+        function Get-ProfileHash([string] $Repo) { Get-ChildItem $Repo -Recurse -File | ForEach-Object { "$($_.FullName)|$((Get-FileHash $_.FullName).Hash)" } }
+    }
+
+    Context 'reading' {
+        It 'maps an entry to one setting' {
+            $p = (Read-Entry (New-CameraEntry)).Entries[0].Params
+            $p.Source | Should -Be 'customProfile'
+            $p.Operator | Should -Be 'eq'
+            @($p.ProfileSetting).Count | Should -Be 1
+            $p.ProfileSetting[0].PayloadType | Should -Be 'com.apple.applicationaccess'
+            $p.ProfileSetting[0].Key | Should -Be 'allowCamera'
+            $p.ProfileSetting[0].Operator | Should -Be 'eq'
+            $p.ProfileSetting[0].Expected | Should -Be 'false'
+            $p.SettingDisplayName | Should -Be 'Camera'
+            $p.Keys | Should -Not -Contain 'Expected'
+        }
+
+        It 'takes a key path' {
+            $entry = (Read-Entry (New-ProfileEntry 'R-1' x @('customRegex', 'passwordContentRegex') 'exists' $null)).Entries[0]
+            $entry.Error | Should -BeNullOrEmpty
+            $entry.Params.ProfileSetting[0].Key | Should -Be 'customRegex', 'passwordContentRegex'
+        }
+
+        It 'merges the entries of one ref into one test of several settings' {
+            $out = Read-Entry @(
+                (New-ProfileEntry 'R-1' com.apple.MCX DisableGuestAccount equals $true)
+                (New-ProfileEntry 'R-1' com.apple.MCX EnableGuestAccount equals $false))
+            @($out.Entries).Count | Should -Be 1
+            $out.Entries[0].Error | Should -BeNullOrEmpty
+            $out.Entries[0].Params.ProfileSetting.Key | ForEach-Object { $_ } | Should -Be 'DisableGuestAccount', 'EnableGuestAccount'
+            $out.Entries[0].Params.ProfileSetting.Expected | ForEach-Object { $_ } | Should -Be 'true', 'false'
+        }
+
+        It 'refuses <Case>' -ForEach @(
+            @{ Case = 'a repeated key'; Second = { New-ProfileEntry 'R-1' x a equals 1 }; Message = '*repeat*' }
+            @{ Case = 'entries with differing severity'; Second = { New-ProfileEntry 'R-1' x b equals 1 @{ severity = 'High' } }; Message = '*differ in severity*' }
+            @{ Case = 'a mix with another target type'; Second = { New-Entry 'R-1' s s_0 }; Message = '*can share one test*' }
+        ) {
+            $out = Read-Entry @((New-ProfileEntry 'R-1' x a equals 1), (& $Second))
+            $out.Entries[0].Ref | Should -Be 'R-1'
+            $out.Entries[0].Error | Should -BeLike $Message
+        }
+
+        It 'refuses an entry with <Case>' -ForEach @(
+            @{ Case = 'no value'; Entry = { New-ProfileEntry 'R-1' x a equals $null }; Message = '*value*' }
+            @{ Case = 'an empty key'; Entry = { New-ProfileEntry 'R-1' x '' equals 1 }; Message = '*key*' }
+            @{ Case = 'no payload type'; Entry = { New-ProfileEntry 'R-1' '' a equals 1 }; Message = '*needs a payloadType*' }
+            @{ Case = 'a slash in a key name'; Entry = { New-ProfileEntry 'R-1' x 'a/b' equals 1 }; Message = '*/*' }
+            @{ Case = 'a bar in a list value'; Entry = { New-ProfileEntry 'R-1' x a includes 'b|c' }; Message = '*|*' }
+        ) {
+            (Read-Entry (& $Entry)).Entries[0].Error | Should -BeLike $Message
+        }
+    }
+
+    Context 'building' {
+        BeforeEach {
+            $script:repo = New-FixtureRepo
+            $null = New-FixturePack -Repo $script:repo
+            Add-ProfileHelper $script:repo
+            $script:packPath = Join-Path $script:repo 'cis-win11-intune-l1'
+            $script:definition = Join-Path $script:repo 'definitions/cis-win11-intune-l1.json'
+        }
+
+        It 'writes a test the pack accepts' {
+            Set-Definition $script:definition @(
+                (New-ProfileEntry 'R-1' com.apple.MCX DisableGuestAccount equals $true @{ name = 'Guest account'; valueName = 'Disabled' })
+                (New-ProfileEntry 'R-1' com.apple.MCX EnableGuestAccount equals $false @{ name = 'Guest account'; valueName = 'Disabled' }))
+            $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:definition)
+            $out.Title | Should -Be 'Guest account is set to Disabled'
+            $ps1 = Read-Text (Join-Path $script:packPath 'tests/Test.MP.JL.CISW11INT.L1.001.ps1')
+            $ps1 | Should -Match ([regex]::Escape('function Test-JLMCXDisableGuestAccountEnableGuestAccount {'))
+            $ps1 | Should -Match ([regex]::Escape(@'
+        # Per setting, same position in each list: the payload type, the key (/ goes into a dictionary or list), how it
+        # is compared, and the required value.
+        [string[]] $PayloadType = ('com.apple.MCX', 'com.apple.MCX'),
+        [string[]] $Key = ('DisableGuestAccount', 'EnableGuestAccount'),
+        [string[]] $Operator = ('eq', 'eq'),
+        [string[]] $Expected = ('true', 'false'),
+'@.Replace("`r`n", "`n")))
+            $ps1 | Should -Match ([regex]::Escape('Test-JlIntuneCustomProfileSetting @Params'))
+            $ps1 | Should -Match "Feature\s+= 'Device configuration'"
+            $ps1 | Should -Not -Match 'Test-JlIntuneSetting'
+            $md = Read-Text (Join-Path $script:packPath 'tests/Test.MP.JL.CISW11INT.L1.001.md')
+            $md | Should -Match ([regex]::Escape('`EnableGuestAccount` in `com.apple.MCX` is `false`'))
+            $md | Should -Match ([regex]::Escape('set `DisableGuestAccount` in `com.apple.MCX` to `true`'))
+            $md | Should -Match 'Templates\*\* > \*\*Custom'
+            { Test-JLMaesterPack -RepoPath $script:repo -InformationAction SilentlyContinue } | Should -Not -Throw
+        }
+
+        It 'names rules on one list key apart' {
+            Set-Definition $script:definition @(
+                (New-ProfileEntry 'R-1' com.apple.SetupAssistant.managed SkipSetupItems includes Siri @{ name = 'Setup items'; valueName = 'Siri' })
+                (New-ProfileEntry 'R-2' com.apple.SetupAssistant.managed SkipSetupItems includes Privacy @{ name = 'Setup items'; valueName = 'Privacy' }))
+            $out = @(New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -WhatIf)
+            $out[0].Ps1 | Should -Match ([regex]::Escape('function Test-JLSetupAssistantManagedSkipSetupItemsSiri {'))
+            $out[1].Ps1 | Should -Match ([regex]::Escape('function Test-JLSetupAssistantManagedSkipSetupItemsPrivacy {'))
+            $out[0].Title | Should -Be 'Setup items includes Siri'
+        }
+
+        It 'writes an exists setting and a key path' {
+            Set-Definition $script:definition @(New-ProfileEntry 'R-1' com.apple.mobiledevice.passwordpolicy @('customRegex', 'passwordContentRegex') exists $null @{ name = 'Password pattern' })
+            $out = New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -WhatIf
+            $out.Ps1 | Should -Match ([regex]::Escape("[string[]] `$Key = 'customRegex/passwordContentRegex',"))
+            $out.Ps1 | Should -Match ([regex]::Escape("[string[]] `$Expected = '',"))
+            $out.Title | Should -Be 'Password pattern is configured'
+        }
+
+        It 'refuses a pack without the helper' {
+            Remove-Item (Join-Path $script:packPath 'helpers-local') -Recurse -Force
+            Set-Definition $script:definition @(New-CameraEntry)
+            { New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -WhatIf } | Should -Throw '*helpers-local*'
+        }
+
+        It 'writes nothing with -WhatIf' {
+            Set-Definition $script:definition @(New-CameraEntry)
+            $before = Get-ProfileHash $script:repo
+            $null = New-JLMaesterTest -RepoPath $script:repo -Path $script:definition -WhatIf
+            Get-ProfileHash $script:repo | Should -Be $before
+        }
+    }
+}
+
+Describe 'Input that used to break or pass unnoticed' {
+    BeforeEach {
+        $script:repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $script:repo
+        $script:packPath = Join-Path $script:repo 'cis-win11-intune-l1'
+    }
+
+    It 'writes a test whose title holds a curly apostrophe, and reads it back with -Replace' {
+        $name = "the user$([char]0x2019)s files"
+        $out = New-JLMaesterTest -RepoPath $script:repo @script:Cortana -SettingDisplayName $name -FunctionName Test-JLCurly
+        (Get-MtTest -Path $script:packPath).Title | Should -BeExactly "$name is set to Block"
+        $replace = New-JLMaesterTest -RepoPath $script:repo @script:Cortana -FunctionName Test-JLCurly -Replace -WhatIf
+        $replace.Replaces | Should -BeExactly $out.Title
+    }
+
+    It 'stops when one of the -Pack names does not exist' {
+        { Test-JLMaesterPack -RepoPath $script:repo -Pack cis-win11-intune-l1, nope -InformationAction SilentlyContinue } | Should -Throw "*no pack folder 'nope'*"
+    }
+
+    It 'does not tag a new pack Windows unless -Categories says so' {
+        (Get-Content (Join-Path $script:packPath 'maester-pack.json') -Raw | ConvertFrom-Json).Categories | Should -Be 'Intune', 'Devices'
+    }
+
+    It 'takes a benchmark version such as 24H1' {
+        $null = New-JLMaesterPack -RepoPath $script:repo -Folder msft-x -Code JL.MSFTX -FrameworkKey msft-x -BenchmarkName 'Microsoft X Baseline' -BenchmarkVersion 24H1 -InformationAction SilentlyContinue
+        (Get-Content (Join-Path $script:repo 'msft-x/tests/frameworks/msft-x.json') -Raw | ConvertFrom-Json).Version | Should -Be '24H1'
+    }
+
+    It 'names what an entry is missing: <Name>' -ForEach @(
+        @{ Name = 'a target'; Want = 'there is no target'; Edit = { param($e) $e.Remove('target') } }
+        @{ Name = 'a child rule'; Want = 'child c needs a rule'; Edit = { param($e) $e.children = @(@{ id = 'c'; name = 'C'; valueName = 'One' }) } }
+    ) {
+        $entry = New-Entry '1.1' x x_0
+        & $Edit $entry
+        $path = Join-Path $script:repo 'missing-block.json'
+        Set-Definition $path $entry
+        (InModuleScope JLMaesterTools -Parameters @{ Path = $path } { ConvertFrom-JLDefinition -Path $Path }).Entries[0].Error | Should -Be $Want
+    }
+
+    It 'leaves no half-made pack when New-JLMaesterPack is stopped partway (Ctrl+C)' {
+        $before = Get-ChildItem $script:repo -Recurse -File | ForEach-Object { "$($_.FullName)|$((Get-FileHash $_.FullName).Hash)" }
+        # In its own PowerShell, the run pauses after writing the pack folder; Stop() is what Ctrl+C does.
+        $ps = [powershell]::Create()
+        $null = $ps.AddScript({
+                param($Module, $Repo)
+                Import-Module Maester -MinimumVersion 3.0.0
+                Import-Module $Module -Force
+                & (Get-Module JLMaesterTools) { function script:Add-JLChangelogLine { Start-Sleep -Seconds 60 } }
+                New-JLMaesterPack -RepoPath $Repo -Folder p9 -Code JL.P9 -FrameworkKey p9 -BenchmarkName B -BenchmarkVersion 1.0
+            }).AddArgument((Join-Path $PSScriptRoot '../JLMaesterTools/JLMaesterTools.psd1')).AddArgument($script:repo)
+        $null = $ps.BeginInvoke()
+        $readme = Join-Path $script:repo 'README.md'
+        $deadline = (Get-Date).AddSeconds(60)
+        while (-not (Select-String -LiteralPath $readme -Pattern '\(p9/README\.md\)' -Quiet) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        Select-String -LiteralPath $readme -Pattern '\(p9/README\.md\)' -Quiet | Should -BeTrue
+        $ps.Stop()
+        $ps.Dispose()
+        Test-Path (Join-Path $script:repo 'p9') | Should -BeFalse
+        Get-ChildItem $script:repo -Recurse -File | ForEach-Object { "$($_.FullName)|$((Get-FileHash $_.FullName).Hash)" } | Should -Be $before
+    }
+}
+
+Describe 'Export-JLMaesterTestDefinition with policies that disagree' {
+    BeforeAll {
+        Mock Get-MgContext -ModuleName JLMaesterTools { [pscustomobject]@{ TenantId = 'tenant' } }
+        Mock Invoke-MgGraphRequest -ModuleName JLMaesterTools {
+            switch -Regex ($Uri) {
+                '^beta/deviceManagement/(deviceConfigurations|deviceCompliancePolicies)' { [pscustomobject]@{ value = @() } }
+                '^beta/deviceManagement/configurationPolicies\?' {
+                    [pscustomobject]@{ value = @(
+                            [pscustomobject]@{ id = 'a'; name = 'W11_A'; platforms = 'windows10' }
+                            [pscustomobject]@{ id = 'b'; name = 'W11_B'; platforms = 'windows10' }) }
+                }
+                "^beta/deviceManagement/configurationPolicies\('(a|b)'\)/settings" {
+                    $value = if ($Uri -like "*('a')*") { 's_0' } else { 's_1' }
+                    [pscustomobject]@{ value = @([pscustomobject]@{
+                                settingInstance    = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance'; settingDefinitionId = 's'; choiceSettingValue = [pscustomobject]@{ value = $value; children = @() } }
+                                settingDefinitions = @([pscustomobject]@{ id = 's'; displayName = 'Setting S'; options = @(
+                                            [pscustomobject]@{ itemId = 's_0'; displayName = 'Off' }, [pscustomobject]@{ itemId = 's_1'; displayName = 'On' }) })
+                            }) }
+                }
+                default { throw "Unexpected Graph call: $Uri" }
+            }
+        }
+    }
+
+    It 'keeps the first value and warns with both' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_*' -Pack cis-win11-intune-l1 -BaselineId x -RepoPath $repo -WarningVariable warned -WarningAction SilentlyContinue).Path
+        "$warned" | Should -Match "'Setting S' is set differently: Off \(W11_A\); On \(W11_B\)"
+        (Get-Content $path -Raw | ConvertFrom-Json).recommendations.rule.value | Should -Be 's_0'
     }
 }

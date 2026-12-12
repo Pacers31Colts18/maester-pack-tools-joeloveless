@@ -7,5 +7,6 @@ function ConvertTo-JLQuoted {
     [OutputType([string])]
     param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Text)
 
-    "'" + $Text.Replace("'", "''") + "'"
+    # Not .Replace("'", "''"): PowerShell also ends a single-quoted literal at a typographic quote.
+    "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text) + "'"
 }

@@ -1,8 +1,8 @@
 function Export-JLMaesterTestDefinition {
     <#
     .SYNOPSIS
-        Writes a JSON definition for New-JLMaesterTest -Path from the policies in the tenant, with every ref and
-        severity left for you to fill in. Read-only in the tenant.
+        Writes a JSON definition for New-JLMaesterTest -Path from the policies in the tenant, with every ref filled in
+        and every severity left for you to fill in. Read-only in the tenant.
 
     .DESCRIPTION
         Reads the settings catalog policies, device configuration profiles (Device Restrictions, Device Features, ...)
@@ -15,8 +15,15 @@ function Export-JLMaesterTestDefinition {
           them. Change it to includes when the benchmark says the list must include them;
         - a configured property of a profile or compliance policy, named after the Graph property.
 
-        Fill in ref (as text, such as "1.10") and test.severity. Entries without a ref are skipped when the tests are
-        built. The file is yours to keep and edit, so an existing one is replaced only with -Force.
+        Every ref is Category.Number, such as Firewall.3, whatever the baseline: the last level of the category path
+        without spaces or a trailing 'settings' (General when there is none), numbered in the order written, after the
+        highest number the pack's framework file already has for that category.
+
+        Fill in test.severity. Delete the entries you don't want tests for. The file is yours to keep and edit, so an
+        existing one is replaced only with -Force.
+
+        A setting that several policies set differently is written once, with the first value, and a warning names the
+        others.
 
         Needs a Microsoft Graph connection (Connect-Maester or Connect-MgGraph) with
         DeviceManagementConfiguration.Read.All.
@@ -64,10 +71,6 @@ function Export-JLMaesterTestDefinition {
     )
 
     $ErrorActionPreference = 'Stop'
-    # Trailing spaces ('Backup Directory ') and form-field colons ('Protocol to use for outgoing RPC connections:')
-    # are left out, as New-JLMaesterTest does.
-    $bare = { param($Text) ([string]$Text -replace ':\s*$', '').Trim() }
-
     $repo = Resolve-JLPacksRepo -RepoPath $RepoPath
     $info = Resolve-JLPack -Repo $repo -Pack $Pack
     if (-not $Path) { $Path = Join-Path $repo "definitions/$Pack.json" }
@@ -138,10 +141,10 @@ function Export-JLMaesterTestDefinition {
     $seen = @{}
     $newEntry = {
         param($Setting, $Value, $Children, [switch] $NamedByChild)
-        $test = [ordered]@{ severity = $null; name = & $bare $Setting.DisplayName; valueName = $Value.Labels -join ', ' }
+        $test = [ordered]@{ severity = $null; name = ConvertTo-JLDisplayName -Text $Setting.DisplayName; valueName = $Value.Labels -join ', ' }
         if ($Setting.CategoryPath) { $test.categoryPath = $Setting.CategoryPath }
-        $platform = @([string]$Setting.Platform -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-        if ($platform.Count) { $test.platform = $platform[0] }
+        $platform = Get-JLPlatform -Text $Setting.Platform
+        if ($platform) { $test.platform = $platform }
         if (@($Setting.InfoUrls).Count) { $test.cspUrl = [string]@($Setting.InfoUrls)[0] }
         if ([string]$Setting.TemplateFamily -like 'endpointSecurity*') { $test.feature = 'Endpoint security' }
         if ($NamedByChild) { $test.namedByChild = $true }
@@ -201,7 +204,7 @@ function Export-JLMaesterTestDefinition {
                     $child = $group.Group[0]
                     $merged = [pscustomobject]@{ Value = @($group.Group | ForEach-Object { $_.Value }); Options = $child.Options }
                     $childValue = & $valueOf $merged
-                    [ordered]@{ id = $group.Name; rule = & $ruleOf $childValue.Values; name = $(if ($child.DisplayName) { & $bare $child.DisplayName } else { $group.Name }); valueName = $childValue.Labels -join ', ' }
+                    [ordered]@{ id = $group.Name; rule = & $ruleOf $childValue.Values; name = $(if ($child.DisplayName) { ConvertTo-JLDisplayName -Text $child.DisplayName } else { $group.Name }); valueName = $childValue.Labels -join ', ' }
                 })
             $value = & $valueOf $setting
             $untested = @($children | Where-Object { -not $childTested.ContainsKey($_.id) })
@@ -230,6 +233,46 @@ function Export-JLMaesterTestDefinition {
                 rule   = & $ruleOf @($setting.Value)
                 test   = [ordered]@{ severity = $null; name = $setting.Property; valueName = $setting.ValueDisplayName; categoryPath = $setting.CategoryPath }
             })
+    }
+
+    # A setting several policies set differently is written once, with the first policy's value: say so.
+    $valuesOf = @{}
+    $addValue = {
+        param($Key, $Policy, [string[]] $Values, $Label)
+        if (-not $valuesOf.ContainsKey($Key)) { $valuesOf[$Key] = [ordered]@{} }
+        $value = @($Values | Sort-Object -Unique) -join '|'
+        if (-not $valuesOf[$Key].Contains($value)) { $valuesOf[$Key][$value] = "$Label ($Policy)" }
+    }
+    foreach ($group in @($found | Group-Object PolicyId, SettingDefinitionId)) {
+        $rows = @($group.Group)
+        $values = @($rows | ForEach-Object { $_.Value } | Where-Object { $_ -ne '' })
+        if ($values.Count) { & $addValue $rows[0].SettingDefinitionId $rows[0].PolicyName $values (@($rows | ForEach-Object { $_.ValueDisplayName } | Select-Object -Unique) -join ', ') }
+    }
+    foreach ($setting in $profileSettings) { & $addValue "$($setting.ODataType.TrimStart('#'))|$($setting.Property)" $setting.PolicyName @($setting.Value) $setting.ValueDisplayName }
+    $warned = @{}
+    foreach ($recommendation in $recommendations) {
+        $target = $recommendation.target
+        $checked = @([pscustomobject]@{ Key = $(if ($target.type -eq 'settingsCatalog') { $target.id } else { "$($target.odataType)|$($target.property)" }); Name = $recommendation.test.name })
+        $checked += @($recommendation.children | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Key = $_.id; Name = $_.name } })
+        foreach ($item in $checked) {
+            if ($warned.ContainsKey($item.Key) -or -not $valuesOf.ContainsKey($item.Key) -or $valuesOf[$item.Key].Count -lt 2) { continue }
+            $warned[$item.Key] = $true
+            Write-Warning "'$($item.Name)' is set differently: $(@($valuesOf[$item.Key].Values) -join '; '). The definition has the first value; check it."
+        }
+    }
+
+    # Category.Number, continuing after what the pack already numbers so a later export cannot reuse a ref.
+    $lastNumber = @{}
+    foreach ($requirement in @($info.Framework.Requirements)) {
+        if ([string]$requirement.Id -match '^(.+)\.(\d{1,9})$') {
+            $lastNumber[$Matches[1]] = [Math]::Max([int]$lastNumber[$Matches[1]], [int]$Matches[2])
+        }
+    }
+    foreach ($recommendation in $recommendations) {
+        $leaf = @([string]$recommendation.test.categoryPath -split '>')[-1] -replace '\s+settings\s*$', ''
+        $category = if ($leaf -match '[A-Za-z0-9]') { ConvertTo-JLPascalCase -Text $leaf } else { 'General' }
+        $lastNumber[$category] = [int]$lastNumber[$category] + 1
+        $recommendation.ref = "$category.$($lastNumber[$category])"
     }
 
     $definition = [ordered]@{

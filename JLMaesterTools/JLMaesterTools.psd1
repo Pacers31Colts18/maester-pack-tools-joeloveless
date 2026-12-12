@@ -1,6 +1,6 @@
 @{
     RootModule           = 'JLMaesterTools.psm1'
-    ModuleVersion        = '0.3.0'
+    ModuleVersion        = '0.4.0'
     GUID                 = '0fb3caac-0535-4394-8bf9-1fe2a593acb8'
     Author               = 'Joe Loveless'
     Copyright            = '(c) 2026 Joe Loveless. MIT License.'
@@ -10,7 +10,6 @@
     FunctionsToExport    = @(
         'Export-JLMaesterTestDefinition'
         'Find-JLIntuneSetting'
-        'New-JLMaesterBanner'
         'New-JLMaesterPack'
         'New-JLMaesterTest'
         'Sync-JLMaesterHelper'

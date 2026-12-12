@@ -46,10 +46,10 @@ function New-JLMaesterTestBatch {
                             $info = Resolve-JLPack -Repo (Resolve-JLPacksRepo -RepoPath $RepoPath) -Pack $params.Pack
                             $nextNumber[$params.Pack] = Get-JLNextTestNumber -TestsDir (Join-Path $info.Path 'tests') -Code ([string]$info.Manifest.Code)
                         }
-                        $params.Number = $nextNumber[$params.Pack]
+                        $number = $nextNumber[$params.Pack]
                         $nextNumber[$params.Pack] += 1
-                    }
-                    $entry.Draft = New-JLMaesterTest @params -DraftOnly -WhatIf:$false -Confirm:$false
+                    } else { $number = 0 }
+                    $entry.Draft = New-JLMaesterTest @params -DraftNumber $number -WhatIf:$false -Confirm:$false
                 } catch { $entry.Error = $_.Exception.Message }
             }
         }
@@ -86,35 +86,7 @@ function New-JLMaesterTestBatch {
     }
 
     # --- Write every test, then check each pack once ------------------------------------------------------------------
-    $repo = Resolve-JLPacksRepo -RepoPath $RepoPath
-    $packs = @{}
-    foreach ($pack in @($entries.Params.Pack | Select-Object -Unique)) { $packs[$pack] = Resolve-JLPack -Repo $repo -Pack $pack }
-    $paths = @($entries.Draft.Files) + @($packs.Values | ForEach-Object { $_.FrameworkPath, $_.ReadmePath, $_.ManifestPath }) + (Join-Path $repo 'CHANGELOG.md')
-    $state = Save-JLFileState -Path @($paths | Select-Object -Unique)
-    # Undone in finally, not catch: a stopped run (Ctrl+C) skips catch blocks but still runs finally.
-    $done = $false
-    try {
-        foreach ($entry in $entries) {
-            $params = $entry.Params
-            $null = New-JLMaesterTest @params -SkipPackCheck -WhatIf:$false -Confirm:$false
-        }
-        foreach ($pack in $packs.Keys) {
-            $info = $packs[$pack]
-            $tests = @(Get-MtTest -Path $info.Path)
-            foreach ($entry in @($entries | Where-Object { $_.Params.Pack -eq $pack })) {
-                $written = @($tests | Where-Object Id -EQ $entry.Draft.Id)
-                if ($written.Count -ne 1) { throw "Get-MtTest did not find $($entry.Draft.Id) after writing it." }
-                if (-not $written[0].IsValid) { throw "Get-MtTest rejects $($entry.Draft.Id): $(@($written[0].Errors | ForEach-Object { if ($_.Message) { $_.Message } else { "$_" } }) -join '; ')" }
-                if ([string]$written[0].Benchmark.Requirement -ne $entry.Params.Recommendation) { throw "$($entry.Draft.Id) does not resolve to requirement $($entry.Params.Recommendation) of $($info.FrameworkKey)." }
-            }
-            $check = Test-MtPack $info.Path
-            if (-not $check.IsValid -or $check.Risk -ne 'Low' -or @($check.Findings).Count) { throw "Test-MtPack rejects $($pack): $(@($check.Errors | ForEach-Object { $_.Message }) -join '; ')" }
-        }
-        $done = $true
-    } catch {
-        throw "Nothing was written from $($Path): $($_.Exception.Message)"
-    } finally {
-        if (-not $done) { Restore-JLFileState -State $state }
-    }
+    try { Save-JLMaesterTest -Draft @($entries.Draft) -Repo (Resolve-JLPacksRepo -RepoPath $RepoPath) }
+    catch { throw "Nothing was written from $($Path): $($_.Exception.Message)" }
     $entries | ForEach-Object { & $summary $_ }
 }

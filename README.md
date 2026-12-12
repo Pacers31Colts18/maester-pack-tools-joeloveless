@@ -21,9 +21,8 @@ The packs repository's `tools/*.ps1` scripts find the module on their own when t
 | Function | What it does |
 | --- | --- |
 | `New-JLMaesterPack` | A new pack for one baseline profile: manifest, guide, README, suite, framework file with the benchmark name and version, helpers, the repository README row and a CHANGELOG section. Undoes everything if the pack fails the checks |
-| `New-JLMaesterBanner` | Draws the pack's `assets/banner.png` from its name and benchmark version (Windows with IBM Plex Mono installed). `New-JLMaesterPack` runs it; use `-Force` to redraw after a new benchmark version |
 | `New-JLMaesterTest` | A setting test, numbered after the pack's last one (Area comes from the setting's Intune category, Product from the pack's framework file, Feature from where the setting lives: Device configuration, Endpoint security, Device compliance or Tenant administration): `Test.<ID>.ps1` and `.md` from the template, the framework requirement, the README row, the CHANGELOG line and a version bump once the current version is released. `-FromPolicy` reads the ids from a policy in your tenant, with the child settings it configures under the setting (checked in the same policy; `-NoChildren` skips them); `-WhatIf` returns both drafts without writing. `-Path definition.json` writes one test per recommendation of a definition, all or nothing |
-| `Export-JLMaesterTestDefinition` | Writes a definition from your tenant's policies: one recommendation per setting or property, with `ref` and `severity` left for you to fill in. Read-only in the tenant |
+| `Export-JLMaesterTestDefinition` | Writes a definition from your tenant's policies: one recommendation per setting or property, with `ref` filled in as `Category.Number` and `severity` left for you to fill in, and a warning when policies set one setting differently. Read-only in the tenant |
 | `Find-JLIntuneSetting` | Read-only lookup in your tenant's settings catalog policies: setting definition id, configured value, every option with its label, category |
 | `Sync-JLMaesterHelper` | Copies `shared/helpers` into every pack (`-Check` only compares) |
 | `Test-JLMaesterPack` | The checks CI runs: helpers in sync, `Test-MtPack` valid with Low risk and no findings, every test valid, the benchmark version named consistently, every test runnable |
@@ -49,16 +48,17 @@ New-JLMaesterTest -Pack cis-win11-intune-l1 -Recommendation 1.1 -Severity High `
     -FromPolicy 'W11_D_CISL1_*' -SettingDisplayName 'Allow Cortana Above Lock' -ValueDisplayName Block `
     -Description 'Cortana should not answer voice requests while the device is locked.'
 
-# Many tests from a definition: write it from your policies, fill in each ref and severity (entries without a ref
-# are skipped), draft them all, then write them all (or none, if any entry fails)
+# Many tests from a definition: write it from your policies, fill in each severity, draft them all, then write them
+# all (or none, if any entry fails)
 Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1
 New-JLMaesterTest -Path .\definitions\cis-win11-intune-l1.json -WhatIf | Format-Table Entry, Id, Title, Area, Children
 New-JLMaesterTest -Path .\definitions\cis-win11-intune-l1.json
 
 # A new pack for another profile
-New-JLMaesterPack -Folder cis-win11-intune-l2 -Code JL.CISW11INT.L2 -Name 'CIS Windows 11 Intune L2' `
+New-JLMaesterPack -Folder cis-win11-intune-l2 -Code JL.CISW11INT.L2 `
     -FrameworkKey cis-intune-win11-l2 -BenchmarkName 'CIS Microsoft Intune for Windows 11 Benchmark' `
-    -BenchmarkVersion 5.0.0 -BenchmarkUrl https://www.cisecurity.org/benchmark/intune -Level L2 -Tags CIS-Intune, L2
+    -BenchmarkVersion 5.0.0 -BenchmarkUrl https://www.cisecurity.org/benchmark/intune -Level L2 -Tags CIS-Intune, L2 `
+    -Categories Intune, Devices, Windows
 
 Test-JLMaesterPack
 ```
@@ -105,13 +105,13 @@ packs read. It is the whole definition: building from it does not read your tena
 }
 ```
 
-`Export-JLMaesterTestDefinition` writes it from the policies you name, with every `ref` and `severity` empty; with a
+`Export-JLMaesterTestDefinition` writes it from the policies you name, with every `ref` filled in and `severity` empty; with a
 pack that already has tests, what they check is left out. It never replaces a file without `-Force`.
 
 | Field | Meaning |
 | --- | --- |
-| `ref` | The recommendation number, as text (`"1.10"`, not `1.10`). Entries without one are skipped and listed |
-| `target.type` | `settingsCatalog` (`id`), `deviceConfiguration` (`odataType`, `property`; also compliance policies), `tenantSetting` (`property`) or `manual` (`category`, `name`) |
+| `ref` | The recommendation number, as text. The export writes `Category.Number`, such as `Firewall.3`. Entries without one are skipped and listed |
+| `target.type` | `settingsCatalog` (`id`), `deviceConfiguration` (`odataType`, `property`; also compliance policies), `tenantSetting` (`property`), `customProfile` (`payloadType`, `key`) or `manual` (`category`, `name`) |
 | `rule` | `op` with `value`, or `values` for `onlyFrom`, `notOneOf` and `includes` |
 | `children` | Child settings checked in the same policy, each with `id`, `rule`, `name`, `valueName`. Exactly these are checked |
 | `test` | `severity`, `description`, `name`, `valueName`, `categoryPath`, `platform`, and when needed `title`, `functionName`, `area`, `feature`, `product`, `level`, `remediation`, `cspUrl`, `cspTitle`, `investigate` (`patterns`, `reason`), `namedByChild`, `replace`, `skipReason` |
@@ -188,12 +188,28 @@ A recommendation no Intune policy setting can show, such as a service a script d
 Control and title, so the report lists it as skipped with that reason; in a definition, a `manual` target with
 `test.skipReason`.
 
+**Custom profiles** (macOS `.mobileconfig` files uploaded to Intune) use a `customProfile` target:
+
+```json
+{
+  "ref": "APPL-27-002017",
+  "target": { "type": "customProfile", "payloadType": "com.apple.applicationaccess", "key": "allowCamera" },
+  "rule": { "op": "equals", "value": false },
+  "test": { "severity": "Medium", "name": "Camera", "valueName": "Disabled", "area": "Restrictions" }
+}
+```
+
+`key` is one name, or a list of names for a value inside a dictionary or list
+(`["customRegex", "passwordContentRegex"]`); names are taken whole, dots and spaces included. Entries with one `ref`
+make one test of several settings; their `test` fields must match. The pack needs its own
+`helpers-local/Test-JlIntuneCustomProfileSetting.ps1`, as `dod-macos-intune` has. The test file lists the settings in
+four lists (`PayloadType`, `Key`, `Operator`, `Expected`), one item per setting, because Maester takes no parameter of
+grouped values. `Export-JLMaesterTestDefinition` does not draft these entries.
+
 ## Known limitations of definitions
 
 - Review `-WhatIf` before writing: two unrelated entries given the same `ref` by mistake become one test when their
   other fields match.
-- A missing block, such as no `target` or a child without `rule`, stops the run with an unclear error
-  (`Cannot index into a null array`).
 - A `|` inside one value of a list is read as two values.
 - A rule of `onlyFrom`, `notOneOf` or `includes` with both `value` and `values` uses `values`.
 - `mixed: true`, as EndpointBaseline writes it when its source files disagree, is ignored.
@@ -205,6 +221,7 @@ Control and title, so the report lists it as skipped with that reason; in a defi
 ## Develop
 
 ```powershell
+Invoke-ScriptAnalyzer -Path ./JLMaesterTools -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
 Invoke-Pester ./tests
 ```
 
