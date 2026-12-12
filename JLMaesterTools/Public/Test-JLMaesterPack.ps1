@@ -31,7 +31,11 @@ function Test-JLMaesterPack {
     Sync-JLMaesterHelper -RepoPath $repo -Check -InformationAction $InformationPreference
 
     $folders = @(Get-JLPackFolder -Repo $repo)
-    if ($Pack) { $folders = @($folders | Where-Object Name -In $Pack) }
+    if ($Pack) {
+        $unknown = @($Pack | Where-Object { $_ -notin $folders.Name })
+        if ($unknown.Count) { throw "There is no pack folder '$($unknown -join "', '")' in $repo. Packs: $($folders.Name -join ', ')." }
+        $folders = @($folders | Where-Object Name -In $Pack)
+    }
     if ($folders.Count -eq 0) { throw 'No pack folders found.' }
     $repoReadme = Get-Content -LiteralPath (Join-Path $repo 'README.md')
 

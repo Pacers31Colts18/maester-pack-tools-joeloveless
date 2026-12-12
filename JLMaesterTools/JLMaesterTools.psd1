@@ -1,6 +1,6 @@
 @{
     RootModule           = 'JLMaesterTools.psm1'
-    ModuleVersion        = '0.2.1'
+    ModuleVersion        = '0.4.0'
     GUID                 = '0fb3caac-0535-4394-8bf9-1fe2a593acb8'
     Author               = 'Joe Loveless'
     Copyright            = '(c) 2026 Joe Loveless. MIT License.'
@@ -8,9 +8,8 @@
     PowerShellVersion    = '7.4'
     CompatiblePSEditions = @('Core')
     FunctionsToExport    = @(
-        'Export-JLMaesterTestCsv'
+        'Export-JLMaesterTestDefinition'
         'Find-JLIntuneSetting'
-        'New-JLMaesterBanner'
         'New-JLMaesterPack'
         'New-JLMaesterTest'
         'Sync-JLMaesterHelper'

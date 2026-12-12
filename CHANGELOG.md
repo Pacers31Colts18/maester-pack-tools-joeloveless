@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: New-JLMaesterBanner is gone, and New-JLMaesterPack no longer draws or declares a banner.
+- Breaking: New-JLMaesterPack has no -Name. The pack's display name is -BenchmarkName.
+- Export-JLMaesterTestDefinition fills in every ref as Category.Number, such as Firewall.3, instead of leaving it
+  empty. Delete an entry to leave it out.
+- Export-JLMaesterTestDefinition warns when policies set the same setting differently; the first value is written.
+- New-JLMaesterPack tags a new pack Intune and Devices only; pass -Categories for the platform. It takes a benchmark
+  version such as 24H1, and Ctrl+C no longer leaves a half-made pack.
+- Test-JLMaesterPack stops when a -Pack name does not exist instead of checking only the others.
+- Fixed: a typographic apostrophe in a title, name or value produced a test file that did not parse.
+- Fixed: a definition entry without a target, or a child without a rule, failed with an unclear error.
+- New-JLMaesterTest -FromPolicy reads the policies once, and -Path drafts each test once.
+
+## 0.3.0
+
+- Breaking: CSV files are gone. New-JLMaesterTest -Path reads a JSON definition, in EndpointBaseline's baseline format
+  with a test block per recommendation, and builds from the file alone, without reading the tenant.
+- Export-JLMaesterTestDefinition writes a definition from the tenant's policies and replaces Export-JLMaesterTestCsv.
+  It does not replace an existing file without -Force.
+
 ## 0.2.1
 
 - New-JLMaesterTest -Path splits an Expected cell on ';' only when the Operator is in, notIn or contains, or the row

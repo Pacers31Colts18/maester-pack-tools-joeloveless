@@ -13,8 +13,7 @@ function Add-JLChangelogLine {
         [string] $Intro
     )
 
-    $lines = [System.Collections.Generic.List[string]]::new()
-    foreach ($l in ([System.IO.File]::ReadAllText($Path) -replace "`r`n", "`n").TrimEnd("`n").Split("`n")) { $lines.Add($l) }
+    $lines = [System.Collections.Generic.List[string]]::new([string[]]@(Read-JLLine -Path $Path))
     $heading = "## $Folder $Version"
     $start = $lines.IndexOf($heading)
 

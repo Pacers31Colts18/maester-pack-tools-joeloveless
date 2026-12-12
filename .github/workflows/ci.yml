@@ -1,5 +1,5 @@
-# Runs the module's Pester tests on each push and pull request. The tests use the real Maester checks, so Maester 3.0
-# (prerelease until it is released) is installed first.
+# Runs PSScriptAnalyzer on the module and its Pester tests on each push and pull request. The tests use the real
+# Maester checks, so Maester 3.0 (prerelease until it is released) is installed first.
 name: Test
 
 on:
@@ -17,12 +17,20 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install Maester, Microsoft Graph Authentication and Pester
+      - name: Install Maester, Microsoft Graph Authentication, Pester and PSScriptAnalyzer
         shell: pwsh
         run: |
           Install-PSResource -Name Maester -Prerelease -TrustRepository -Quiet
           Install-PSResource -Name Microsoft.Graph.Authentication -TrustRepository -Quiet
           Install-PSResource -Name Pester -TrustRepository -Quiet
+          Install-PSResource -Name PSScriptAnalyzer -TrustRepository -Quiet
+
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          $findings = @(Invoke-ScriptAnalyzer -Path ./JLMaesterTools -Recurse -Settings ./PSScriptAnalyzerSettings.psd1)
+          $findings | Format-List RuleName, Severity, ScriptName, Line, Message
+          if ($findings.Count) { exit 1 }
 
       - name: Pester
         shell: pwsh
