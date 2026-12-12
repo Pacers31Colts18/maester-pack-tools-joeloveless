@@ -6,6 +6,8 @@
 - Breaking: New-JLMaesterPack has no -Name. The pack's display name is -BenchmarkName.
 - Export-JLMaesterTestDefinition fills in every ref as Category.Number, such as Firewall.3, instead of leaving it
   empty. Delete an entry to leave it out.
+- Export-JLMaesterTestDefinition writes a setting's entry alone and one entry per child, instead of listing every
+  child inside the setting's entry.
 - Export-JLMaesterTestDefinition warns when policies set the same setting differently; the first value is written.
 - New-JLMaesterPack tags a new pack Intune and Devices only; pass -Categories for the platform. It takes a benchmark
   version such as 24H1, and Ctrl+C no longer leaves a half-made pack.
