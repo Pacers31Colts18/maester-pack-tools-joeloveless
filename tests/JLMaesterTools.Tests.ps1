@@ -161,11 +161,33 @@ Describe 'ConvertFrom-JLDefinition' {
     It 'maps every rule op' {
         $ops = [ordered]@{ equals = 'eq'; atLeast = 'ge'; atMost = 'le'; onlyFrom = 'in'; includes = 'contains'; notEquals = 'ne'; notOneOf = 'notIn'; greaterThan = 'gt'; lessThan = 'lt'; matches = 'match'; exists = 'exists' }
         $n = 0
-        $entries = foreach ($op in $ops.Keys) { $n++; $e = New-Entry "1.$n" "s$n" v; $e.rule = if ($op -eq 'exists') { @{ op = $op } } else { @{ op = $op; value = 'v' } }; $e }
+        $entries = foreach ($op in $ops.Keys) { $n++; $e = New-Entry "1.$n" "s$n" v; $e.rule = if ($op -eq 'exists') { @{ op = $op } } else { @{ op = $op; value = $(if ($op -cin 'atLeast', 'atMost', 'greaterThan', 'lessThan') { '1' } else { 'v' }) } }; $e }
         $out = Read-Definition $entries
         @($out.Entries | Where-Object Error).Count | Should -Be 0
         @($out.Entries | ForEach-Object { $_.Params.Operator }) | Should -Be @($ops.Values)
         $out.Entries[10].Params.ContainsKey('Expected') | Should -BeFalse
+    }
+
+    It 'refuses <Op> on a value that is not a number, such as a choice option id' -ForEach @(
+        @{ Op = 'atLeast' }, @{ Op = 'atMost' }, @{ Op = 'greaterThan' }, @{ Op = 'lessThan' }
+    ) {
+        $setting = New-Entry '1.1' s x
+        $setting.rule = @{ op = $Op; value = 's_1' }
+        $child = New-Entry '1.2' p p_1
+        $child.children = @(@{ id = 'c'; name = 'C'; valueName = 'One'; rule = @{ op = $Op; value = 'c_1' } })
+        $out = Read-Definition @($setting, $child)
+        $out.Entries[0].Error | Should -BeLike "rule op '$Op' needs a number in 'value', not 's_1'*"
+        $out.Entries[1].Error | Should -BeLike "rule op '$Op' needs a number in 'value', not 'c_1'*"
+    }
+
+    It 'takes atLeast on a number, written as a number or as text' {
+        $number = New-Entry '1.1' n x
+        $number.rule = @{ op = 'atLeast'; value = 14 }
+        $text = New-Entry '1.2' t x
+        $text.rule = @{ op = 'atLeast'; value = '1.5' }
+        $out = Read-Definition @($number, $text)
+        @($out.Entries | Where-Object Error).Count | Should -Be 0
+        @($out.Entries | ForEach-Object { $_.Params.Expected }) | Should -Be '14', '1.5'
     }
 
     It 'keeps ; and | and writes booleans and numbers as text' {
@@ -302,7 +324,8 @@ Describe 'New-JLMaesterPack' {
         $manifest.Description | Should -Be 'Checks that Intune policies configure the Level 1 recommendations of the CIS Microsoft Intune for Windows 11 Benchmark v5.0.0. One test per setting.'
         $manifest.Uses.GraphScopes | Should -Be 'DeviceManagementConfiguration.Read.All', 'GroupMember.Read.All'
         $manifest.Name | Should -Be 'CIS Microsoft Intune for Windows 11 Benchmark'
-        $manifest.PSObject.Properties['Banner'] | Should -BeNullOrEmpty
+        $manifest.Banner | Should -Be 'assets/banner.png'
+        Test-Path (Join-Path $script:packPath 'assets') -PathType Container | Should -BeTrue
         $suite = Get-Content (Join-Path $script:packPath 'tests/suite.json') -Raw | ConvertFrom-Json
         $suite.Tags | Should -Be 'CIS-Intune', 'L1'
         $suite.Frameworks[0].Key | Should -Be 'cis-intune-win11-l1'

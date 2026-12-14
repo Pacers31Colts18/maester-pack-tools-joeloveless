@@ -73,6 +73,12 @@ function ConvertFrom-JLDefinition {
                 $values = @(foreach ($value in $Rule['values']) { & $asText $value 'rule.values' })
             } elseif ($null -ne $Rule['value']) { $values = @(& $asText $Rule['value'] 'rule.value') }
         }
+        # The test compares these as numbers, so one on anything else, such as a choice option id, could never pass.
+        # A higher option is not always a stricter one either.
+        $number = 0.0
+        if ($op -cin 'atLeast', 'atMost', 'greaterThan', 'lessThan' -and -not [double]::TryParse("$values", [System.Globalization.NumberStyles]::Float, [cultureinfo]::InvariantCulture, [ref]$number)) {
+            throw "rule op '$op' needs a number in 'value', not '$values'; list the allowed values with onlyFrom, or use equals"
+        }
         [pscustomobject]@{ Operator = $operators[$op]; Values = $values }
     }
 

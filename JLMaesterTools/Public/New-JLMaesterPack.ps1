@@ -6,7 +6,8 @@ function New-JLMaesterPack {
         Runs New-MtPack for the Guid and Maester's own checks of the Id and Code, then writes the repository's layout:
         maester-pack.json (read-only Graph scopes), maester-pack.guide.json, README.md,
         tests/suite.json and the framework file that holds the benchmark name and version. The pack's display name is the
-        benchmark name. Copies the shared helpers in, adds the pack's row to
+        benchmark name. The manifest names assets/banner.png as the Banner and the assets folder is created empty:
+        put the image there yourself (PNG, at most 1 MB). Copies the shared helpers in, adds the pack's row to
         the repository README and a '## <folder> 0.1.0' section to CHANGELOG.md, then runs Test-JLMaesterPack on it.
         If anything fails, the pack folder is removed and the README and CHANGELOG are put back.
 
@@ -98,6 +99,7 @@ function New-JLMaesterPack {
         New-MtPack -Path $packPath -Id $id -Code $Code -Name $BenchmarkName | Out-Null
         $guid = [string](Get-Content -LiteralPath (Join-Path $packPath 'maester-pack.json') -Raw | ConvertFrom-Json).Guid
         Get-ChildItem -LiteralPath (Join-Path $packPath 'tests') -Filter 'Test.*' | Remove-Item
+        $null = New-Item -ItemType Directory -Path (Join-Path $packPath 'assets')
 
         $manifest = [ordered]@{
             '$schema'       = 'https://maester.dev/schemas/maester-pack-1.0.json'
@@ -115,7 +117,9 @@ function New-JLMaesterPack {
             Suites          = @('tests')
             Helpers         = @('helpers')
             Guide           = 'maester-pack.guide.json'
-            Uses           = [ordered]@{
+            # Maester only skips the binary scan for the image named here; an unnamed one rates the pack High.
+            Banner          = 'assets/banner.png'
+            Uses          = [ordered]@{
                 Services     = @('Graph')
                 GraphScopes  = @('DeviceManagementConfiguration.Read.All', 'GroupMember.Read.All')
                 TenantWrites = @()

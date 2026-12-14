@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A definition entry that uses atLeast, atMost, greaterThan or lessThan on a value that is not a number, such as a
+  choice option id, is now an error. It used to produce a test that could never pass.
+
 ## 0.4.0
 
 - Breaking: New-JLMaesterBanner is gone, and New-JLMaesterPack no longer draws or declares a banner.

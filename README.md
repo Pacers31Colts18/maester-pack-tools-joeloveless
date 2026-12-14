@@ -127,6 +127,9 @@ Field names are case-sensitive, and an unknown one in a recommendation stops the
 | `onlyFrom`, `notOneOf` | `in`, `notIn` |
 | `includes`, `matches`, `exists` | `contains`, `match`, `exists` |
 
+`atLeast`, `atMost`, `greaterThan` and `lessThan` need a number. A choice setting's value is an option id, so list the
+allowed options with `onlyFrom`, or use `equals`.
+
 Parameters passed with `-Path` are defaults for every entry and an entry's values override them, except `-Pack`, which
 overrides the file's `pack`. Every test needs a `severity`. `Area` comes from `categoryPath` unless `area` is set.
 
