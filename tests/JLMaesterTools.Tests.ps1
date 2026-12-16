@@ -1705,3 +1705,106 @@ Describe 'Export-JLMaesterTestDefinition with policies that disagree' {
         (Get-Content $path -Raw | ConvertFrom-Json).recommendations.rule.value | Should -Be 's_0'
     }
 }
+
+Describe 'Export-JLMaesterTestDefinition with settings nested under children' {
+    BeforeAll {
+        Mock Get-MgContext -ModuleName JLMaesterTools { [pscustomobject]@{ TenantId = 'tenant' } }
+        # Each policy is a list of 'id' / 'parent' rows; every setting is a choice setting set to '<id>_1'.
+        Mock Invoke-MgGraphRequest -ModuleName JLMaesterTools {
+            $trees = @{
+                # mode > macro > level > detail, and mode > guard > behavior
+                tree = @('mode', ''), @('macro', 'mode'), @('level', 'macro'), @('detail', 'level'), @('guard', 'mode'), @('behavior', 'guard')
+                # one setting under another, 13 deep
+                deep = @(, @('n1', '')) + @(foreach ($i in 2..13) { , @("n$i", "n$($i - 1)") })
+            }
+            $build = {
+                param($Rows, $Id)
+                [pscustomobject]@{
+                    '@odata.type'       = '#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance'
+                    settingDefinitionId = $Id
+                    choiceSettingValue  = [pscustomobject]@{ value = "${Id}_1"; children = @($Rows | Where-Object { $_[1] -eq $Id } | ForEach-Object { & $build $Rows $_[0] }) }
+                }
+            }
+            switch -Regex ($Uri) {
+                '^beta/deviceManagement/(deviceConfigurations|deviceCompliancePolicies)' { [pscustomobject]@{ value = @() } }
+                '^beta/deviceManagement/configurationPolicies\?' {
+                    [pscustomobject]@{ value = @($trees.Keys | ForEach-Object { [pscustomobject]@{ id = $_; name = "W11_$_"; platforms = 'windows10' } }) }
+                }
+                "^beta/deviceManagement/configurationPolicies\('(\w+)'\)/settings" {
+                    $rows = $trees[$Matches[1]]
+                    [pscustomobject]@{ value = @([pscustomobject]@{
+                                settingInstance    = & $build $rows $rows[0][0]
+                                settingDefinitions = @($rows | ForEach-Object { [pscustomobject]@{ id = $_[0]; displayName = "Setting $($_[0])"; categoryId = 'nest'; options = @([pscustomobject]@{ itemId = "$($_[0])_1"; displayName = 'On' }) } })
+                            }) }
+                }
+                "^beta/deviceManagement/configurationCategories\('nest'\)" { [pscustomobject]@{ displayName = 'Nesting' } }
+                default { throw "Unexpected Graph call: $Uri" }
+            }
+        }
+
+        function Export-Entry([string] $Repo, [string] $Policy) {
+            $path = (Export-JLMaesterTestDefinition -PolicyName $Policy -Pack cis-win11-intune-l1 -BaselineId x -RepoPath $Repo -Force).Path
+            @((Get-Content $path -Raw | ConvertFrom-Json).recommendations)
+        }
+        function Get-Shape([object[]] $Entries) {
+            @($Entries | ForEach-Object { (@($_.target.id) + @($_.children.id) | Where-Object { $_ }) -join '>' })
+        }
+        $script:allShapes = 'mode', 'mode>macro', 'mode>macro>level', 'mode>macro>level>detail', 'mode>guard', 'mode>guard>behavior'
+        $script:nested = @{ Pack = 'cis-win11-intune-l1'; Severity = 'High'; FromPolicy = 'W11_tree'; SettingDefinitionId = 'mode' }
+    }
+
+    It 'writes one entry per setting at every level, listing the whole chain down to it' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $all = Export-Entry $repo 'W11_tree'
+        Get-Shape $all | Should -Be $script:allShapes
+        $all[3].children.rule.value | Should -Be 'macro_1', 'level_1', 'detail_1'
+        $all[3].children.name | Should -Be 'Setting macro', 'Setting level', 'Setting detail'
+        $all[3].test.namedByChild | Should -BeTrue
+    }
+
+    It 'builds a test of the whole chain from the definition, and the pack passes every check' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_tree' -Pack cis-win11-intune-l1 -BaselineId x -RepoPath $repo).Path
+        $json = Get-Content $path -Raw | ConvertFrom-Json
+        foreach ($r in $json.recommendations) { $r.test.severity = 'High' }
+        $json | ConvertTo-Json -Depth 20 | Set-Content $path
+        $out = @(New-JLMaesterTest -RepoPath $repo -Path $path)
+        $out.Count | Should -Be 6
+        $out[3].Title | Should -Be 'Setting mode: Setting macro, Setting level, Setting detail is set to On: On, On, On'
+        $out[3].Children | Should -Be 'Setting macro = On; Setting level = On; Setting detail = On'
+        { Test-JLMaesterPack -RepoPath $repo -InformationAction SilentlyContinue } | Should -Not -Throw
+        # Exporting again: every level is tested.
+        (Export-Entry $repo 'W11_tree').Count | Should -Be 0
+    }
+
+    It 'leaves out only the deepest setting a chain test names, not the levels above it' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $null = New-JLMaesterTest -RepoPath $repo @script:nested -Recommendation 1.1 -ChildSettingDefinitionId macro, level
+        Get-Shape (Export-Entry $repo 'W11_tree') | Should -Be @($script:allShapes | Where-Object { $_ -ne 'mode>macro>level' })
+    }
+
+    It 'counts a test of every setting under one setting as covering them all' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $null = New-JLMaesterTest -RepoPath $repo @script:nested -Recommendation 1.1
+        (Export-Entry $repo 'W11_tree').Count | Should -Be 0
+    }
+
+    It 'counts the same entries with -WhatIf' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        (Export-JLMaesterTestDefinition -PolicyName 'W11_tree' -Pack cis-win11-intune-l1 -BaselineId x -RepoPath $repo -WhatIf).Entries | Should -Be 6
+    }
+
+    It 'has no limit on how deep the settings go' {
+        $repo = New-FixtureRepo
+        $null = New-FixturePack -Repo $repo
+        $all = Export-Entry $repo 'W11_deep'
+        $all.Count | Should -Be 13
+        $all[-1].target.id | Should -Be 'n1'
+        $all[-1].children.id | Should -Be @(2..13 | ForEach-Object { "n$_" })
+    }
+}

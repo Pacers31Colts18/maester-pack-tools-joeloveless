@@ -10,9 +10,9 @@ function Export-JLMaesterTestDefinition {
         baseline format with a 'test' block:
 
         - a setting, checked alone;
-        - one more for each child the policies configure under it: the setting and that child in the same policy, the
-          child listed in 'children' with test.namedByChild. To check children together instead, move them into one
-          entry's 'children' and remove test.namedByChild;
+        - one more for each setting the policies configure under it, at any depth: 'children' lists the chain from the
+          child of the setting down to that one, all checked in the same policy, with test.namedByChild. To check
+          settings together instead, move them into one entry's 'children' and remove test.namedByChild;
         - a list (such as a user right's accounts) with the rule op onlyFrom, so every configured value must be one of
           them. Change it to includes when the benchmark says the list must include them;
         - a configured property of a profile or compliance policy, named after the Graph property.
@@ -169,7 +169,10 @@ function Export-JLMaesterTestDefinition {
         $ownerOf = {
             param($Setting)
             $parent = $Setting.ParentSettingDefinitionId
-            for ($depth = 0; $parent -and $depth -lt 10; $depth++) {
+            # Any depth; an id already passed would mean a loop.
+            $passed = @{}
+            while ($parent -and -not $passed.ContainsKey($parent)) {
+                $passed[$parent] = $true
                 if ($byId.ContainsKey($parent) -and @($byId[$parent].Value).Count) { return $parent }
                 $parent = if ($byId.ContainsKey($parent)) { $byId[$parent].ParentSettingDefinitionId } else { '' }
             }
@@ -184,34 +187,54 @@ function Export-JLMaesterTestDefinition {
             $id = $setting.SettingDefinitionId
             if ($seen.ContainsKey($id)) { continue }
             $seen[$id] = $true
-            # Every entry of a list child (one row per entry of a group collection) is one child with all its values.
-            $childGroups = @(& $inOrder @($valued | Where-Object { $owners[$_.SettingDefinitionId] -eq $id }) SettingDefinitionId)
-            $childIds = @($childGroups | ForEach-Object Name)
+            # Every setting below this one, depth first in the order the policy lists them, each with the chain of
+            # children from this setting down to it. Every row of a list child (one per entry of a group collection) is
+            # one child with all its values.
+            $nodes = [System.Collections.Generic.List[object]]::new()
+            $walked = @{ $id = $true }
+            $walk = {
+                param([string] $Parent, [object[]] $Chain)
+                foreach ($group in @(& $inOrder @($valued | Where-Object { $owners[$_.SettingDefinitionId] -eq $Parent }) SettingDefinitionId)) {
+                    if ($walked.ContainsKey($group.Name)) { continue }
+                    $walked[$group.Name] = $true
+                    $child = $group.Group[0]
+                    $merged = [pscustomobject]@{ Value = @($group.Group | ForEach-Object { $_.Value }); Options = $child.Options }
+                    $childValue = & $valueOf $merged
+                    $item = [ordered]@{ id = $group.Name; rule = & $ruleOf $childValue.Values; name = $(if ($child.DisplayName) { ConvertTo-JLDisplayName -Text $child.DisplayName } else { $group.Name }); valueName = $childValue.Labels -join ', ' }
+                    $path = @($Chain) + $item
+                    $nodes.Add([pscustomobject]@{ Id = $group.Name; Parent = $Parent; Chain = $path })
+                    & $walk $group.Name $path
+                }
+            }
+            & $walk $id @()
 
-            # A test of the setting alone, or with every child the policies configure, covers the setting; a test that
-            # names a child covers that child.
+            # A test covers the deepest setting of each chain it checks, not the settings above it, which have their own
+            # entries. A test of several branches with every setting below this one covers them all.
             $done = @()
             if ($tested.ContainsKey($id)) { $done = $tested[$id].ToArray() }
+            $leaves = @($nodes | Where-Object { $_.Id -notin @($nodes | ForEach-Object { $_.Parent }) })
+            $direct = @($nodes | Where-Object Parent -EQ $id | ForEach-Object { $_.Id })
+            $deeper = @($nodes | Where-Object Parent -NE $id | ForEach-Object { $_.Id })
             $settingTested = $false
             $childTested = @{}
             foreach ($list in $done) {
                 $names = @($list)
-                if ($names.Count -eq 0) { $settingTested = $true }
-                elseif ($childIds.Count -and @($childIds | Where-Object { $_ -notin $names }).Count -eq 0) { $settingTested = $true }
-                foreach ($c in $names) { $childTested[$c] = $true }
+                if ($names.Count -eq 0) { $settingTested = $true; continue }
+                if ($leaves.Count -gt 1 -and @($nodes | Where-Object { $_.Id -notin $names }).Count -eq 0) {
+                    $settingTested = $true
+                    foreach ($c in $names) { $childTested[$c] = $true }
+                    continue
+                }
+                if ($direct.Count -and @($direct | Where-Object { $_ -notin $names }).Count -eq 0 -and @($deeper | Where-Object { $_ -in $names }).Count -eq 0) { $settingTested = $true }
+                $above = @($nodes | Where-Object { $_.Id -in $names } | ForEach-Object { $_.Parent })
+                foreach ($c in $names) { if ($c -notin $above) { $childTested[$c] = $true } }
             }
 
-            $children = @(foreach ($group in $childGroups) {
-                    $child = $group.Group[0]
-                    $merged = [pscustomobject]@{ Value = @($group.Group | ForEach-Object { $_.Value }); Options = $child.Options }
-                    $childValue = & $valueOf $merged
-                    [ordered]@{ id = $group.Name; rule = & $ruleOf $childValue.Values; name = $(if ($child.DisplayName) { ConvertTo-JLDisplayName -Text $child.DisplayName } else { $group.Name }); valueName = $childValue.Labels -join ', ' }
-                })
             $value = & $valueOf $setting
-            # The setting alone, then one entry per child, so a failing test names the one setting that is wrong.
+            # The setting alone, then one entry per setting below it, so a failing test names the one that is wrong.
             if (-not $settingTested) { $recommendations.Add((& $newEntry $setting $value @())) }
-            foreach ($child in @($children | Where-Object { -not $childTested.ContainsKey($_.id) })) {
-                $recommendations.Add((& $newEntry $setting $value @($child) -NamedByChild))
+            foreach ($node in @($nodes | Where-Object { -not $childTested.ContainsKey($_.Id) })) {
+                $recommendations.Add((& $newEntry $setting $value $node.Chain -NamedByChild))
             }
         }
     }
