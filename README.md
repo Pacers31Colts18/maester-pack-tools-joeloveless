@@ -105,7 +105,7 @@ packs read. It is the whole definition: building from it does not read your tena
 }
 ```
 
-`Export-JLMaesterTestDefinition` writes it from the policies you name, with every `ref` filled in and `severity` empty; with a
+`Export-JLMaesterTestDefinition` writes it from the policies you name, with every `ref` filled in, `severity` empty and `retrieved` set to the day you ran it; with a
 pack that already has tests, what they check is left out. It never replaces a file without `-Force`.
 
 | Field | Meaning |
