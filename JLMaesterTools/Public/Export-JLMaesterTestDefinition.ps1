@@ -304,7 +304,7 @@ function Export-JLMaesterTestDefinition {
             version   = [string]$info.Framework.Version
             sourceUrl = $null
             license   = $null
-            retrieved = $null
+            retrieved = [datetime]::Now.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
         }
         pack          = $Pack
         policies      = @($PolicyName)

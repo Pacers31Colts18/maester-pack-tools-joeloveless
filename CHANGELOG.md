@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Export-JLMaesterTestDefinition sets `baseline.retrieved` to the date of the export instead of leaving it empty.
 - Fixed: Export-JLMaesterTestDefinition silently left out settings nested under a child, such as a dropdown under an
   option of another setting. It now writes an entry for every setting at any depth, listing the whole chain down to
   it. Re-export definitions made with an earlier version to get the missing entries.

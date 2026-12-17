@@ -1146,6 +1146,7 @@ Describe 'Find-JLIntuneSetting and New-JLMaesterTest -FromPolicy' {
         $built = New-FixtureRepo
         $null = New-FixturePack -Repo $built
         $path = (Export-JLMaesterTestDefinition -PolicyName 'W11_D_CISL1_*' -Pack cis-win11-intune-l1 -BaselineId cis-win11-l1 -RepoPath $built).Path
+        Get-Content $path -Raw | Should -Match ('"retrieved": "{0}"' -f [datetime]::Now.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))
         $json = Get-Content $path -Raw | ConvertFrom-Json
         $refs = @{ 'device_vendor_msft_policy_config_abovelock_allowcortanaabovelock' = '1.1'; 'smb' = '4.4.2'; 'smb smb_driver' = '4.4.3'; 'ur_network' = '90.2' }
         $key = { param($r) @(@($r.target.id) + @($r.children.id) | Where-Object { $_ }) -join ' ' }
